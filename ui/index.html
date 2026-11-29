@@ -25,16 +25,36 @@
 <button class="icon external" id="external" data-action="external" title="Open in default browser" data-i18n-title="在預設瀏覽器開啟" aria-label="Open in default browser" data-i18n-aria-label="在預設瀏覽器開啟"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M10 4H4v16h16v-6"/></svg></button>
 <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Page loading" data-i18n-aria-label="網頁載入進度" hidden><i id="progress-bar"></i></div>
 </header>
-<main class="stage" id="stage"><section class="home" id="home">
-<div class="home-heading"><div><h1><span id="home-title">My sites</span> <span id="site-count" class="count">0</span></h1><p class="lead" id="home-lead"></p></div><button class="primary" id="hero-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="新增網站">Add site</span></button></div>
+<main class="stage" id="stage"><section class="home" id="home" data-empty="true">
+<header class="home-heading">
+  <h1><span id="home-title">Add your first site</span> <span id="site-count" class="count" hidden>0</span></h1>
+  <div class="library-actions">
+    <button class="primary" id="hero-add" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="新增網站">Add site</span></button>
+    <div id="empty-state"><button class="pill" id="empty-import" type="button"><span data-i18n="從 Chrome 匯入書籤">Import Chrome bookmarks</span></button></div>
+  </div>
+</header>
 <p id="site-limit" class="hint" role="status" hidden></p>
-<div class="home-tools" id="home-tools"><label class="site-filter-wrap" for="site-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="sr-only" data-i18n="搜尋網站">Search sites</span><input id="site-filter" type="search" placeholder="Search name or URL" data-i18n-placeholder="搜尋名稱或網址" autocomplete="off" spellcheck="false"></label><button class="text-button" id="manage-sites" type="button"><span data-i18n="管理網站">Manage sites</span></button></div>
+<div class="home-tools" id="home-tools" hidden>
+  <label class="site-filter-wrap" for="site-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="sr-only" data-i18n="搜尋網站">Search sites</span><input id="site-filter" type="search" placeholder="Search name or URL" data-i18n-placeholder="搜尋名稱或網址" autocomplete="off" spellcheck="false"></label>
+  <button class="text-button" id="manage-sites" type="button"><span data-i18n="管理網站">Manage sites</span></button>
+</div>
 <p id="site-no-results" class="no-results" role="status" hidden><span data-i18n="找不到符合的網站">No matching sites</span><button id="clear-site-filter" class="pill" type="button"><span data-i18n="清除搜尋">Clear search</span></button></p>
-<div id="saved-sites" class="saved-sites" aria-label="Saved sites" data-i18n-aria-label="已加入的網站"></div>
-<div class="empty-state" id="empty-state"><p><span data-i18n="按「新增網站」貼上網址，或從下方選一個網站。">Choose “Add site” to paste a URL, or pick a site below.</span></p><button class="pill" id="empty-import"><span data-i18n="從 Chrome 匯入書籤">Import Chrome bookmarks</span></button></div>
-<details class="suggestions" id="suggestions" open><summary><span data-i18n="加入常用服務">Add a popular service</span> <span><span data-i18n="快速加入">Quick add</span></span></summary><div class="grid" id="quick"></div></details>
-<div class="home-help"><div><span data-i18n="顯示／收合側欄">Show / hide sidebar</span><kbd id="home-shortcut">⌘ ⇧ Space</kbd></div><p id="home-open-help"></p><p id="home-hide-help"></p><button class="pill" id="home-pin" type="button"></button></div>
-<div class="version">Open Slide Pad <span id="app-version"></span></div>
+<div id="site-columns" class="site-columns" aria-hidden="true" hidden>
+  <span data-i18n="名稱">Name</span><span data-i18n="網域">Domain</span>
+</div>
+<div id="saved-sites" class="saved-sites" role="group" aria-label="Saved sites" data-i18n-aria-label="已加入的網站"></div>
+<details class="suggestions" id="suggestions" open>
+  <summary><span data-i18n="快速加入">Quick add</span></summary>
+  <div class="quick-list" id="quick"></div>
+</details>
+<details class="home-help" id="home-help">
+  <summary><span data-i18n="側欄操作說明">Sidebar controls</span></summary>
+  <div class="help-shortcut"><span data-i18n="顯示／收合側欄">Show / hide sidebar</span><kbd id="home-shortcut">⌘ ⇧ Space</kbd></div>
+  <p id="home-open-help"></p>
+  <p id="home-hide-help"></p>
+  <button class="pill" id="home-pin" type="button"></button>
+  <p class="version">Open Slide Pad <span id="app-version"></span></p>
+</details>
 </section>
 <section class="load-error" id="load-error" aria-live="polite" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 15v11M24 32v1"/></svg><h2 id="load-error-title"></h2><p id="load-error-detail"></p><p class="address-hint" id="load-error-address"></p><div class="load-actions"><button class="pill" id="load-dismiss" data-action="dismiss_failure" hidden><span data-i18n="回到原本的頁面">Back to the previous page</span></button><button class="primary" id="load-retry" data-action="reload"><span data-i18n="重試">Try again</span></button><button class="pill" id="load-edit" data-action="focus_address"><span data-i18n="修改網址">Edit address</span></button><button class="pill" id="load-home" data-action="home"><span data-i18n="回首頁">Go home</span></button></div></section>
 </main>

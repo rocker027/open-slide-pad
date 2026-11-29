@@ -394,7 +394,7 @@ populated.settings.pads=[{id:7,title:'工作筆記',url:'https://www.notion.so/t
 ctx.window.render(populated);
 assert.equal(document.getElementById('site-count').textContent,'2');
 assert.equal(document.getElementById('status-text').textContent,'Home','首頁狀態列不重複網站數');
-assert.equal(document.getElementById('status-shortcut').hidden,true,'首頁說明區已有快捷鍵，狀態列不重複');
+assert.equal(document.getElementById('status-shortcut').hidden,false,'收合操作說明時，狀態列仍顯示喚回側欄的快捷鍵');
 assert.equal(document.getElementById('empty-state').hidden,true);
 assert.equal(document.getElementById('suggestions').open,false);
 const sites=document.getElementById('saved-sites').children;
@@ -469,7 +469,7 @@ assert.equal(ctx.document.activeElement,document.getElementById('language-select
 assert.equal(document.getElementById('overlay-title').textContent,'設定');
 assert.equal(document.getElementById('overlay-close').attributes['aria-label'],'關閉');
 assert.ok(find(document.getElementById('overlay'),'恢復預設'));
-assert.ok(find(document.getElementById('quick'),'電子郵件'));
+assert.equal(document.getElementById('quick').firstChild.getAttribute('aria-label'),'加入 Gmail');
 assert.equal(document.getElementById('saved-sites').children[0].attributes['aria-label'],'開啟 工作筆記');
 assert.equal(document.getElementById('saved-sites').children[1].children[1].children[0].textContent,populated.settings.pads[1].title);
 document.getElementById('language-select').value='en';
@@ -480,7 +480,7 @@ ctx.window.render(populated); // 英文使用與舊設定相容的省略欄位�
 assert.equal(ctx.document.documentElement.lang,'en');
 assert.equal(document.getElementById('overlay-title').textContent,'Settings');
 assert.equal(document.getElementById('overlay-close').attributes['aria-label'],'Close');
-assert.ok(find(document.getElementById('quick'),'Email'));
+assert.equal(document.getElementById('quick').firstChild.getAttribute('aria-label'),'Add Gmail');
 assert.equal(document.getElementById('saved-sites').children[0].attributes['aria-label'],'Open 工作筆記');
 assert.equal(document.getElementById('saved-sites').children[0].children[1].children[0].textContent,'工作筆記');
 console.log('PASS bilingual settings, IPC, save acknowledgement, focus, catalogs and user text');
@@ -624,6 +624,7 @@ siteFilter.value='工作'; siteFilter.dispatchEvent(event('input'));
 assert.deepEqual(document.getElementById('saved-sites').children.map(row=>row.hidden),[false,true]);
 siteFilter.value='no-such-site'; siteFilter.dispatchEvent(event('input'));
 assert.equal(document.getElementById('site-no-results').hidden,false);
+assert.equal(document.getElementById('suggestions').hidden,true,'篩選網站時隱藏無關的快速加入選項');
 assert.equal(document.getElementById('empty-state').hidden,true,'沒有搜尋結果不等同沒有網站');
 assert.equal(document.getElementById('saved-sites').children.length,2,'篩選不可刪掉網站列');
 document.getElementById('clear-site-filter').click();
@@ -633,8 +634,35 @@ assert.equal(document.getElementById('site-no-results').hidden,true);
 assert.deepEqual(document.getElementById('saved-sites').children.map(row=>row.hidden),[false,false]);
 ctx.window.render(state);
 assert.equal(document.getElementById('home-tools').hidden,true);
+assert.equal(document.getElementById('suggestions').hidden,false,'清空網站後再次顯示快速加入');
 assert.equal(document.getElementById('site-no-results').hidden,true);
 console.log('PASS home search matches titles and URLs and distinguishes no matches from an empty library');
+
+// 方向鍵只移動到目前篩選可見的網站，開啟仍交給原有按鈕。
+ctx.window.render(populated);
+const filterKey = key => document.activeElement.dispatchEvent(event('keydown', {key}));
+siteFilter.focus();
+const sentBeforeNavigation = sent.length;
+filterKey('ArrowDown');
+assert.equal(document.activeElement.id, 'site-7');
+filterKey('End');
+assert.equal(document.activeElement.id, 'site-12');
+filterKey('Home');
+assert.equal(document.activeElement.id, 'site-7');
+siteFilter.focus();
+siteFilter.value = 'example.com';
+siteFilter.dispatchEvent(event('input'));
+filterKey('ArrowDown');
+filterKey('ArrowUp');
+assert.equal(document.activeElement.id, 'site-12');
+assert.equal(sent.length, sentBeforeNavigation);
+siteFilter.focus();
+siteFilter.value = 'no-matches';
+siteFilter.dispatchEvent(event('input'));
+filterKey('ArrowDown');
+assert.equal(document.activeElement, siteFilter);
+ctx.window.render(state);
+console.log('PASS keyboard navigation follows visible sites without opening them');
 
 // 加入上限與快捷推薦使用相同規則；canonical URL 已存在時直接選取。
 const popular={...state,settings:{...state.settings,pads:[{id:88,title:'Mail',url:'https://mail.google.com/'}]}};
@@ -758,8 +786,15 @@ assert.equal(document.getElementById('settings-undo'),null,'復原成功後移�
 assert.equal(document.activeElement.id,'settings-tab-sites','復原按鈕消失時焦點退回網站分區，不掉到 body');
 console.log('PASS settings acknowledgement preserves action focus and falls back when undo disappears');
 
-// 首頁提示描述目前的設定，不把預設的右側、自動收合當成固定行為。
+// 首頁說明可展開，內容反映目前的邊緣與固定顯示設定。
 ctx.window.closeOverlay();
+ctx.window.render(state);
+const sidebarHelp=document.getElementById('home-help');
+assert.equal(sidebarHelp.open,false);
+assert.equal(document.getElementById('home-pin').getClientRects().length,0);
+sidebarHelp.querySelector('summary').click();
+assert.equal(sidebarHelp.open,true);
+assert.equal(document.getElementById('home-pin').getClientRects().length,1);
 for(const side of ['left','right']) {
   ctx.window.render({...state,settings:{...state.settings,side}});
   assert.equal(document.getElementById('home-open-help').textContent,`Move to the ${side} edge of your screen to open the sidebar again.`);
@@ -926,7 +961,8 @@ assert.equal(document.getElementById('pad-7'),stableTabs[0],'翻譯狀態不拆�
 assert.match(stableTabs[0].title,/已休眠/);
 assert.equal(stableTabs[0].getAttribute('aria-label'),'First · 已休眠');
 assert.equal(document.getElementById('site-7').getAttribute('aria-label'),'開啟 First');
-assert.ok(find(document.getElementById('quick'),'已加入 · 點一下開啟'));
+assert.equal(document.getElementById('quick').firstChild.getAttribute('aria-label'),'開啟 Gmail');
+assert.equal(document.getElementById('quick').firstChild.querySelector('.quick-action').textContent,'開啟');
 assert.equal(document.getElementById('status-text').textContent,'正在載入…');
 assert.notEqual(document.getElementById('status-text').firstChild,englishStatus,'語言改變時仍刷新狀態文字');
 ctx.window.render(renderState);

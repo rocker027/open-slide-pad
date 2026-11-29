@@ -86,7 +86,7 @@ function overlay(title, mode) {
   element.scrollTop = 0;
   setBackgroundInert(true);
   const header = text('div', '', 'overlay-header');
-  const close = button('✕', dismiss, 'icon');
+  const close = button('×', dismiss, 'icon');
   close.id = 'overlay-close';
   close.setAttribute('aria-label', t('關閉'));
   const heading = text('h2', title);
@@ -131,7 +131,6 @@ window.showAddForm = () => {
       button(t('管理網站'), () => window.showSettings('sites'), 'primary'));
     return;
   }
-  element.append(text('p', t('貼上網站網址，加入後會立刻開啟。下次可從首頁找到。'), 'hint'));
   const form = document.createElement('form');
   const {fieldLabel, input} = inputField('new-address', t('網址或搜尋內容'));
   input.placeholder = t('例如 youtube.com');
@@ -267,7 +266,13 @@ window.showImport = ({entries, remaining}) => {
 function row(title, description, control) {
   const element = text('div', '', 'setting-row');
   const copy = text('div', '');
-  copy.append(text('strong', title), text('p', description));
+  copy.append(text('strong', title));
+  if (description) {
+    const hint = text('p', description);
+    hint.id = `${control.id}-description`;
+    control.setAttribute('aria-describedby', hint.id);
+    copy.append(hint);
+  }
   element.append(copy, control);
   return element;
 }
@@ -480,8 +485,10 @@ function renderSettings(element) {
   const general = settingsPanel('general');
   const sites = settingsPanel('sites');
   const shortcutsPanel = settingsPanel('shortcuts');
-  element.append(settingsNavigation(), general, sites, shortcutsPanel);
-  general.append(text('p', t('變更會自動儲存。依照你的習慣調整即可。'), 'hint'));
+  const header = $('overlay-title').parentElement;
+  header.querySelector('.settings-nav')?.remove();
+  header.append(settingsNavigation());
+  element.append(general, sites, shortcutsPanel);
   const languageSelect = document.createElement('select');
   languageSelect.id = 'language-select';
   languageSelect.setAttribute('aria-label', t('介面語言'));
@@ -497,15 +504,15 @@ function renderSettings(element) {
     languageSelect.value = language;
     send('set_language', {language:selected});
   };
-  general.append(row(t('介面語言'), t('切換後立即生效'), languageSelect));
-  general.append(text('h3', t('視窗與顯示'), 'section-title'));
-  const appearance = text('div', '', 'settings-group');
-  appearance.append(row(t('側欄位置'), t('從螢幕的哪一側開啟'), sideControl(settings.side)));
-  appearance.append(row(t('觸碰邊緣開啟'), t('游標停留片刻即可滑出'),
-    toggle(t('觸碰邊緣開啟'), settings.hot_edge, 'hot_edge')));
-  appearance.append(row(t('固定顯示'), t('游標移開時仍保留側欄'),
-    toggle(t('固定顯示'), settings.pinned, 'pin')));
-  general.append(appearance);
+  const behavior = text('div', '', 'preferences-list');
+  behavior.append(
+    row(t('側欄位置'), '', sideControl(settings.side)),
+    row(t('觸碰邊緣開啟'), t('游標停留片刻即可滑出'), toggle(t('觸碰邊緣開啟'), settings.hot_edge, 'hot_edge')),
+    row(t('固定顯示'), t('游標移開時仍保留側欄'), toggle(t('固定顯示'), settings.pinned, 'pin')),
+  );
+  const languageRow = text('div', '', 'preferences-list');
+  languageRow.append(row(t('介面語言'), '', languageSelect));
+  general.append(text('h3', t('側欄'), 'section-title'), behavior, languageRow);
   const more = text('details', '', 'more-settings');
   more.id = 'more-settings';
   const summary = text('summary', t('更多設定：尺寸與休眠'));
@@ -526,12 +533,13 @@ function renderSettings(element) {
     sleepSelect.value = String(snapshot.settings.sleep_after_minutes ?? 15);
     send('set_sleep', {minutes});
   };
-  more.append(row(t('背景分頁休眠'), t('背景網站閒置後釋放記憶體。側欄展開時，目前網站保持運作。恢復時重新載入，未提交的輸入內容或即時狀態可能無法保留。'), sleepSelect));
+  const sleep = text('div', '', 'preferences-list');
+  sleep.append(row(t('背景分頁休眠'), t('背景網站閒置後釋放記憶體。側欄展開時，目前網站保持運作。恢復時重新載入，未提交的輸入內容或即時狀態可能無法保留。'), sleepSelect));
   const hiddenSleepToggle = toggle(t('收起後也休眠'), Boolean(settings.sleep_when_hidden), 'set_sleep_when_hidden');
   hiddenSleepToggle.disabled = (settings.sleep_after_minutes ?? 15) === 0;
   hiddenSleepToggle.onclick = () => send('set_sleep_when_hidden', {enabled:!Boolean(snapshot.settings.sleep_when_hidden)});
   const hiddenSleepDescription = t('側欄收起後，目前網站也會依上方時間休眠。重新開啟側欄時會重新載入。播放、即時連線與未提交的輸入可能無法保留，cookies 會保留。');
-  more.append(row(t('收起後也休眠'), hiddenSleepToggle.disabled
+  sleep.append(row(t('收起後也休眠'), hiddenSleepToggle.disabled
     ? `${t('請先選擇休眠時間，才能調整此設定。')} ${hiddenSleepDescription}`
     : hiddenSleepDescription, hiddenSleepToggle));
   const widthLabel = text('label', t('側欄寬度'), 'field width-label');
@@ -539,7 +547,8 @@ function renderSettings(element) {
   const widthValue = text('output', `${settings.width} pt`);
   widthValue.htmlFor = 'sidebar-width';
   widthLabel.append(widthValue);
-  more.append(widthLabel);
+  const size = text('div', '', 'preferences-list');
+  const width = text('div', '', 'width-setting');
   const range = document.createElement('input');
   Object.assign(range, {id:'sidebar-width', type:'range', min:'360', max:'960', step:'20', value:settings.width});
   range.setAttribute('aria-label', t('側欄寬度'));
@@ -547,7 +556,9 @@ function renderSettings(element) {
   range.onchange = () => send('width', {width:Number(range.value)});
   const fullHeight = button(t('恢復全高'), () => send('full_height'));
   fullHeight.id = 'full-height';
-  more.append(range, row(t('視窗高度'), settings.height === null ? t('跟隨螢幕可用高度') : t('目前 {height} pt · 拖曳邊緣或下角調整', {height:Math.round(settings.height)}), fullHeight));
+  width.append(widthLabel, range);
+  size.append(width, row(t('視窗高度'), settings.height === null ? t('跟隨螢幕可用高度') : t('目前 {height} pt · 拖曳邊緣或下角調整', {height:Math.round(settings.height)}), fullHeight));
+  more.append(size, sleep);
   shortcutsPanel.append(shortcutEditor());
   sites.append(text('h3', t('管理網站 · {count} / 20', {count:settings.pads.length}), 'section-title'));
   const siteActions = text('div', '', 'site-management-actions');
@@ -559,9 +570,13 @@ function renderSettings(element) {
   importButton.disabled = settings.pads.length >= MAX_SITES;
   siteActions.append(add, importButton);
   sites.append(siteActions);
-  settings.pads.forEach((pad, index) => sites.append(padRow(pad, index, settings.pads.length)));
-  if (!settings.pads.length) sites.append(text('p', t('尚未加入網站，按上方「新增網站」開始。'), 'hint'));
-  sites.append(text('p', t('用箭頭調整順序。移除後可在這裡復原最近一個網站；登入資料不受影響。'), 'hint'));
+  if (settings.pads.length) {
+    const list = text('div', '', 'preferences-list');
+    settings.pads.forEach((pad, index) => list.append(padRow(pad, index, settings.pads.length)));
+    sites.append(list, text('p', t('用箭頭調整順序。移除後可在這裡復原最近一個網站；登入資料不受影響。'), 'hint'));
+  } else {
+    sites.append(text('p', t('尚未加入網站，按上方「新增網站」開始。'), 'hint'));
+  }
   // 對話框開啟時背景是 inert，復原必須在管理區也有入口。
   if (snapshot.undo_title) {
     const undo = button(t('復原「{name}」', {name:snapshot.undo_title}), () => send('undo_remove'), 'pill');
@@ -569,7 +584,7 @@ function renderSettings(element) {
     sites.append(undo);
   }
   shortcutsPanel.append(text('h3', t('其他快捷鍵'), 'section-title'));
-  const shortcuts = text('div', '', 'shortcut-list');
+  const shortcuts = text('div', '', 'preferences-list shortcut-list');
   [[t('選取網址'),'⌘ L'],[t('新增網站'),'⌘ T'],[t('重新整理'),'⌘ R'],[t('上一頁／下一頁'),'⌘ [ / ⌘ ]'],[t('切換網站'),'⌘ 1–9'],[t('收合側欄'),'⌘ W'],[t('開啟設定'),'⌘ ,']].forEach(([name, keys]) => {
     const item = text('div', '', 'shortcut-row');
     item.append(text('span', name), text('kbd', keys));
@@ -578,8 +593,9 @@ function renderSettings(element) {
   shortcutsPanel.append(shortcuts);
   const quit = button(t('結束 Open Slide Pad'), () => send('quit'), 'pill');
   quit.id = 'settings-quit';
-  general.append(quit);
-  general.append(text('p', `Open Slide Pad ${APP_VERSION}`, 'version'));
+  const footer = text('div', '', 'settings-footer');
+  footer.append(quit, text('small', `Open Slide Pad ${APP_VERSION}`));
+  general.append(footer);
   restoreSettingsView();
 }
 function padInitial(pad) {
@@ -603,9 +619,8 @@ function renderHomePads(pads) {
     copy.append(text('strong', pad.title), text('small', siteDomain(pad.url)));
     entry.append(text('span', padInitial(pad), 'site-monogram'), copy);
     if (index < 9) entry.append(text('span', `⌘ ${index + 1}`, 'site-key'));
-    const arrow = text('span', '›', 'site-arrow');
-    arrow.setAttribute('aria-hidden', 'true');
-    entry.append(arrow);
+    entry.title = `${pad.title}\n${pad.url}`;
+    entry.setAttribute('aria-description', pad.url);
     $('saved-sites').append(entry);
   });
   filterHomePads();
@@ -618,13 +633,29 @@ function filterHomePads() {
     $(`site-${pad.id}`).hidden = hidden;
     if (!hidden) visible += 1;
   });
+  $('site-columns').hidden = visible === 0;
   $('site-no-results').hidden = !snapshot?.settings.pads.length || visible > 0;
+  $('suggestions').hidden = Boolean(needle);
+}
+function navigateSiteList(event) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+  const fromSearch = event.target === $('site-filter');
+  if (fromSearch && event.key !== 'ArrowDown') return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const rows = Array.from($('saved-sites').children).filter(row => !row.hidden);
+  if (!rows.length) return;
+  const current = rows.indexOf(event.target);
+  if (!fromSearch && current < 0) return;
+  const last = rows.length - 1;
+  const positions = {ArrowDown:Math.min(current + 1, last), ArrowUp:Math.max(current - 1, 0), Home:0, End:last};
+  event.preventDefault();
+  rows[positions[event.key]].focus();
 }
 function renderHomeGuidance(state) {
   const settings = state.settings;
   const empty = settings.pads.length === 0;
   $('home-title').textContent = empty ? t('加入你的第一個網站') : t('我的網站');
-  $('home-lead').textContent = empty ? t('把常用網站放在這裡，隨時打開。') : t('點一下網站就能開啟。');
+  $('home').dataset.empty = String(empty);
   $('site-count').hidden = empty;
   $('site-limit').hidden = settings.pads.length < MAX_SITES;
   $('site-limit').textContent = t('已加入 20 個網站。要加入新的，請先到「管理網站」移除一個。');
@@ -713,6 +744,7 @@ window.render = state => {
   snapshot = state;
   const settings = state.settings;
   document.documentElement.dataset.side = settings.side;
+  document.documentElement.dataset.home = String(state.home);
   // 分頁狀態更新沿用按鈕，保留鍵盤焦點；網站清單變動才重建清單。
   if (padsChanged || activeChanged || homeChanged || sleepingChanged || languageChanged) renderPads(state, padsChanged);
   if (padsChanged || languageChanged) renderHomePads(settings.pads);
@@ -741,7 +773,7 @@ window.render = state => {
   }
   $('undo-remove').hidden = !state.undo_title;
   $('undo-remove').title = state.undo_title ? t('復原「{name}」', {name:state.undo_title}) : '';
-  $('status-shortcut').hidden = state.home || Boolean(state.undo_title);
+  $('status-shortcut').hidden = Boolean(state.undo_title);
   $('status-shortcut').textContent = state.shortcut_active ? state.shortcut_label : t('快捷鍵未啟用');
   $('home-shortcut').textContent = state.shortcut_active ? state.shortcut_label : t('選單列圖示');
   if ((settingsChanged || shortcutChanged || undoChanged) && overlayMode === 'settings') {
@@ -759,6 +791,8 @@ $('manage-sites').onclick = () => {
   send('show_settings');
 };
 $('site-filter').oninput = filterHomePads;
+$('site-filter').onkeydown = navigateSiteList;
+$('saved-sites').onkeydown = navigateSiteList;
 $('clear-site-filter').onclick = () => {
   $('site-filter').value = '';
   filterHomePads();
@@ -793,15 +827,21 @@ function canonicalSite(address) {
 }
 function renderQuickSites() {
   $('quick').replaceChildren();
-  [['Gmail',t('電子郵件'),'https://mail.google.com','M'],['Notion',t('筆記與文件'),'https://www.notion.so','N'],['ChatGPT',t('對話與搜尋'),'https://chatgpt.com','C'],['YouTube',t('影片與音樂'),'https://www.youtube.com','▶']].forEach(([name, description, address, mark]) => {
+  const services = [
+    ['Gmail', 'https://mail.google.com'],
+    ['Notion', 'https://www.notion.so'],
+    ['ChatGPT', 'https://chatgpt.com'],
+    ['YouTube', 'https://www.youtube.com'],
+  ];
+  services.forEach(([name, address]) => {
     const existing = snapshot?.settings.pads.find(pad => canonicalSite(pad.url) === canonicalSite(address));
     const element = button('', () => existing ? send('select', {id:existing.id}) : send('add', {address}), 'quick');
     element.disabled = !existing && (snapshot?.settings.pads.length || 0) >= MAX_SITES;
-    element.setAttribute('aria-label', existing ? t('開啟 {name}', {name}) : t('加入 {name}', {name}));
-    element.title = existing ? t('已加入') : element.disabled ? t('已達 20 個網站上限') : t('加入 {name}', {name});
-    const copy = text('div', '', 'quick-copy');
-    copy.append(text('strong', name), text('small', existing ? t('已加入 · 點一下開啟') : description));
-    element.append(text('span', mark, 'quick-logo'), copy, text('span', existing ? '✓' : '+', 'quick-add'));
+    const action = existing ? t('開啟 {name}', {name}) : t('加入 {name}', {name});
+    element.setAttribute('aria-label', action);
+    element.title = element.disabled ? t('已達 20 個網站上限') : action;
+    element.append(text('strong', name), text('span', siteDomain(address), 'quick-domain'),
+      text('span', existing ? t('開啟') : '+', 'quick-action'));
     $('quick').append(element);
   });
 }
