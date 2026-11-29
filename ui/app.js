@@ -667,6 +667,18 @@ function renderHomeGuidance(state) {
   $('home-pin').textContent = settings.pinned ? t('取消固定顯示') : t('固定顯示側欄');
   $('home-pin').setAttribute('aria-pressed', String(settings.pinned));
 }
+// 用 ID 找到切換後的按鈕，只捲到可見位置，不改變鍵盤焦點。
+function revealActivePad() {
+  if (!snapshot || snapshot.home) return;
+  const active = $(`pad-${snapshot.settings.active}`);
+  active?.scrollIntoView({block:'nearest', inline:'nearest'});
+}
+let railWindowHeight = window.innerHeight;
+window.onresize = () => {
+  if (window.innerHeight === railWindowHeight) return;
+  railWindowHeight = window.innerHeight;
+  revealActivePad();
+};
 function renderPads(state, rebuild) {
   if (rebuild) $('pads').replaceChildren();
   state.settings.pads.forEach((pad, index) => {
@@ -747,6 +759,7 @@ window.render = state => {
   document.documentElement.dataset.home = String(state.home);
   // 分頁狀態更新沿用按鈕，保留鍵盤焦點；網站清單變動才重建清單。
   if (padsChanged || activeChanged || homeChanged || sleepingChanged || languageChanged) renderPads(state, padsChanged);
+  if (activeChanged || homeChanged) revealActivePad();
   if (padsChanged || languageChanged) renderHomePads(settings.pads);
   if (guidanceChanged) renderHomeGuidance(state);
   if (padsChanged || languageChanged) renderQuickSites();

@@ -96,6 +96,7 @@ class Element {
   closest(selector) { return this.matches(selector)?this:this.parent?.closest(selector)||null; }
   querySelectorAll(selector) { return this.children.flatMap(child=>[...(child.matches(selector)?[child]:[]),...child.querySelectorAll(selector)]); }
   querySelector(selector) { return this.querySelectorAll(selector)[0]||null; }
+  scrollIntoView(options) { this.scrollRequest = options; }
   getClientRects() {
     if(!this.isConnected || this.closest('[hidden]'))return [];
     for(let ancestor=this.parent;ancestor;ancestor=ancestor.parent) {
@@ -995,3 +996,19 @@ assert.deepEqual(sent.at(-1),{action:'select',id:99},'復原後建議網站改�
 assert.equal(document.getElementById('pads').children.length,3);
 assert.equal(document.getElementById('saved-sites').children.length,3);
 console.log('PASS list mutations refresh order, rename, address, removal, undo and quick-site actions');
+
+
+// 來源與結果已由前方 fixture 建好，捲動請求只追蹤可見的作用中網站。
+ctx.window.render({...populated, home:false, settings:{...populated.settings, active:12}});
+const activeRailPad = document.getElementById('pad-12');
+assert.equal(activeRailPad.scrollRequest.block, 'nearest');
+activeRailPad.scrollRequest = null;
+ctx.window.render({...populated, home:false, settings:{...populated.settings, active:12}, progress:0.6});
+assert.equal(activeRailPad.scrollRequest, null, '載入進度不可搶走手動捲動位置');
+ctx.window.innerHeight = 320;
+ctx.window.onresize();
+assert.equal(activeRailPad.scrollRequest.block, 'nearest');
+activeRailPad.scrollRequest = null;
+ctx.window.onresize();
+assert.equal(activeRailPad.scrollRequest, null, '僅改寬度時不必重定位');
+console.log('PASS active site reveal on selection and height changes without scrolling on progress');
