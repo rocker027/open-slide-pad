@@ -110,6 +110,10 @@ fn document() -> String {
             &include_str!("../../ui/i18n.js")
                 .replace("/* SLIDERUST_ENGLISH */", sliderust::i18n::ENGLISH_CATALOG),
         )
+        .replace(
+            "// SLIDERUST_SETTINGS",
+            include_str!("../../ui/settings.js"),
+        )
         .replace("// SLIDERUST_SCRIPT", include_str!("../../ui/app.js"))
         .replace("/* SLIDERUST_VERSION */", env!("CARGO_PKG_VERSION"))
 }

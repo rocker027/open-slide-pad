@@ -54,6 +54,7 @@ impl App {
         let title = sleeping.map_or(&saved.title, |pad| &pad.title).clone();
         let view_id = self.next_view_id;
         self.next_view_id = view_id.checked_add(1).context("網頁識別碼已用盡")?;
+        let size = self.content_size();
         let view = browser::build(
             &self.window,
             browser::Page {
@@ -61,8 +62,8 @@ impl App {
                 view_id,
             },
             self.proxy.clone(),
-            self.frame.width,
-            self.frame.height,
+            size.width,
+            size.height,
             self.smoke,
             &self.user_agent,
         )?;

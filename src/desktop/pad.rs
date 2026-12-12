@@ -1,11 +1,32 @@
 //! 一個已建立原生網頁視圖的網站分頁，以及它的載入狀態。
+use super::browser;
 use anyhow::Result;
 use sliderust::load::LoadWatch;
+use sliderust::model::web_url;
 use sliderust::sleep::SleepTimer;
 use wry::{WebView, WebViewExtMacOS};
 
 /// 進度條至少前進這麼多才重畫，避免每次輪詢都送一次畫面更新。
 const PROGRESS_STEP: f64 = 0.02;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NavigationUpdate {
+    None,
+    Chrome,
+    Visibility,
+}
+
+impl NavigationUpdate {
+    fn for_change(was_failed: bool, failed: bool, changed: bool) -> Self {
+        if was_failed != failed {
+            Self::Visibility
+        } else if changed {
+            Self::Chrome
+        } else {
+            Self::None
+        }
+    }
+}
 
 pub(super) struct BrowserPad {
     pub(super) view: WebView,
@@ -21,16 +42,43 @@ pub(super) struct BrowserPad {
 }
 
 impl BrowserPad {
-    /// 讀原生載入狀態；回傳 true 表示畫面需要更新。
-    pub(super) fn refresh_load(&mut self) -> bool {
-        // 已在主執行緒，Wry 保持 WKWebView 的所有權。
-        let (native_loading, estimated) = unsafe {
-            let webview = self.view.webview();
-            (webview.isLoading(), webview.estimatedProgress())
+    /// 進度、網址與歷史只影響控制面板。只有進出失敗頁才要切換原生頁面的可見性。
+    pub(super) fn refresh_navigation(&mut self) -> NavigationUpdate {
+        let was_failed = self.load.failure().is_some();
+        // 首次載入失敗時原生 URL 可能為空，仍須處理載入狀態。
+        let load_changed = self.refresh_load();
+        let history_changed = self.refresh_history();
+        NavigationUpdate::for_change(
+            was_failed,
+            self.load.failure().is_some(),
+            load_changed || history_changed,
+        )
+    }
+
+    // pushState／replaceState 不會觸發載入 callback，直接讀原生導覽狀態。
+    fn refresh_history(&mut self) -> bool {
+        let Some(address) = browser::current_url(&self.view) else {
+            return false;
         };
-        let changed = self.load.observe(native_loading);
+        let history = unsafe {
+            let view = self.view.webview();
+            (view.canGoBack(), view.canGoForward())
+        };
+        let moved = self.address != address && web_url(&address).is_ok();
+        if moved {
+            self.address = address;
+        }
+        let changed = moved || self.history != history;
+        self.history = history;
+        changed
+    }
+
+    fn refresh_load(&mut self) -> bool {
+        // 已在主執行緒，Wry 保持 WKWebView 的所有權。
+        let view = self.view.webview();
+        let changed = self.load.observe(unsafe { view.isLoading() });
         let progress = if self.load.is_loading() {
-            estimated
+            unsafe { view.estimatedProgress() }
         } else {
             0.0
         };
@@ -51,5 +99,29 @@ impl BrowserPad {
         self.view.load_url(&target)?;
         self.load.request();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LoadWatch, NavigationUpdate};
+
+    #[test]
+    fn progress_and_history_leave_views_alone_but_failure_and_recovery_switch_views() {
+        let mut load = LoadWatch::requested();
+        let mut observe = |changed| {
+            let failed = load.failure().is_some();
+            let settled = load.observe(false);
+            NavigationUpdate::for_change(failed, load.failure().is_some(), changed || settled)
+        };
+        assert_eq!(observe(true), NavigationUpdate::Chrome);
+        assert_eq!(observe(false), NavigationUpdate::Visibility);
+        assert_eq!(observe(false), NavigationUpdate::None);
+        let failed = load.failure().is_some();
+        load.finished();
+        assert_eq!(
+            NavigationUpdate::for_change(failed, load.failure().is_some(), true),
+            NavigationUpdate::Visibility
+        );
     }
 }

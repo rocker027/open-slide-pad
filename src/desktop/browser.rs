@@ -10,9 +10,9 @@ use wry::{
 };
 
 // 控制面板的版面數字；ui/style.css 的 :root 自訂屬性必須是同一組，由 chrome.rs 的測試綁定。
-pub const RAIL_WIDTH: f64 = 64.0;
-pub const TOOLBAR_HEIGHT: f64 = 48.0;
-pub const STATUS_HEIGHT: f64 = 26.0;
+pub const RAIL_WIDTH: f64 = 56.0;
+pub const TOOLBAR_HEIGHT: f64 = 42.0;
+pub const STATUS_HEIGHT: f64 = 22.0;
 /// 網頁左右各留一段，讓無框視窗邊緣的拖曳調整區不被原生網頁視圖蓋住。
 pub const PAGE_GUTTER: f64 = 8.0;
 /// 控制面板在網頁四周佔掉的寬與高。

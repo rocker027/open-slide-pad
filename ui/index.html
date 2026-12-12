@@ -12,17 +12,17 @@
 <body>
 <aside class="rail" aria-label="Site sidebar" data-i18n-aria-label="網站側欄">
 <button class="brand rail-control" id="home-button" title="Open Slide Pad home" data-i18n-title="Open Slide Pad 首頁" aria-label="Home" data-i18n-aria-label="首頁" data-action="home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect class="mark-frame" x="4" y="5" width="20" height="22" rx="4"/><rect class="mark-panel" x="13" y="5" width="15" height="22" rx="4"/><path class="mark-handle" d="M17 14v4"/></svg><span class="rail-label" data-i18n="首頁">Home</span></button><div class="rail-divider"></div>
-<div class="pads" id="pads"></div>
-<button class="icon add rail-control" id="add" title="Add site ⌘T" data-i18n-title="新增網站 ⌘T" aria-label="Add site" data-i18n-aria-label="新增網站"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="rail-label" data-i18n="新增">Add</span></button>
+<div class="pads" id="pads" role="group" aria-label="Saved sites" data-i18n-aria-label="已加入的網站"></div>
+<button class="icon add rail-control" id="add" title="Add site ⌘T" data-i18n-title="新增網站 ⌘T" aria-label="Add site" data-i18n-aria-label="新增網站"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="rail-label" data-i18n="新增">Add</span></button>
 <div class="rail-divider"></div><div class="rail-bottom">
-<button class="icon rail-control" id="settings" title="Settings" data-i18n-title="設定" aria-label="Settings" data-i18n-aria-label="設定"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span class="rail-label" data-i18n="設定">Settings</span></button>
-<button class="icon collapse rail-control" data-action="hide" title="Hide sidebar ⌘W" data-i18n-title="收合側欄 ⌘W" aria-label="Hide sidebar" data-i18n-aria-label="收合側欄"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span class="rail-label" data-i18n="收合">Hide</span></button></div>
+<button class="icon rail-control" id="settings" title="Settings" data-i18n-title="設定" aria-label="Settings" data-i18n-aria-label="設定"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span class="rail-label" data-i18n="設定">Settings</span></button>
+<button class="icon collapse rail-control" data-action="hide" title="Hide sidebar ⌘W" data-i18n-title="收合側欄 ⌘W" aria-label="Hide sidebar" data-i18n-aria-label="收合側欄"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg><span class="rail-label" data-i18n="收合">Hide</span></button></div>
 </aside>
 <header class="toolbar">
-<div class="nav"><button class="icon" id="back" data-action="back" title="Back" data-i18n-title="上一頁" aria-label="Back" data-i18n-aria-label="上一頁" disabled><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button><button class="icon" id="forward" data-action="forward" title="Forward" data-i18n-title="下一頁" aria-label="Forward" data-i18n-aria-label="下一頁" disabled><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button><button class="icon reload" id="reload" data-action="reload" title="Reload" data-i18n-title="重新整理" aria-label="Reload" data-i18n-aria-label="重新整理"><svg class="icon-reload" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19 12a7 7 0 1 0-1 4M20 12a7 7 0 0 0-12-5"/></svg><svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>
-<form class="address-form" id="address-form"><div class="address-wrap"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c4 4 4 8 0 12M8 2c-4 4-4 8 0 12"/></svg><input id="address" aria-label="Address or search" data-i18n-aria-label="網址或搜尋" placeholder="Search or enter a URL" data-i18n-placeholder="搜尋或輸入網址" autocomplete="off" spellcheck="false"></div></form>
-<button class="icon pin" id="pin" data-action="pin" title="Pin: keep the sidebar open" data-i18n-title="釘選：離開時不收合" aria-label="Pin sidebar" data-i18n-aria-label="釘選側欄"><svg viewBox="0 0 24 24"><path d="m8 3 8 0-1 7 3 3v2H6v-2l3-3-1-7ZM12 15v6"/></svg></button>
-<button class="icon external" id="external" data-action="external" title="Open in default browser" data-i18n-title="在預設瀏覽器開啟" aria-label="Open in default browser" data-i18n-aria-label="在預設瀏覽器開啟"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M10 4H4v16h16v-6"/></svg></button>
+<div class="nav"><button class="icon" id="back" data-action="back" title="Back" data-i18n-title="上一頁" aria-label="Back" data-i18n-aria-label="上一頁" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button><button class="icon" id="forward" data-action="forward" title="Forward" data-i18n-title="下一頁" aria-label="Forward" data-i18n-aria-label="下一頁" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button><button class="icon reload" id="reload" data-action="reload" title="Reload" data-i18n-title="重新整理" aria-label="Reload" data-i18n-aria-label="重新整理"><svg class="icon-reload" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19 12a7 7 0 1 0-1 4M20 12a7 7 0 0 0-12-5"/></svg><svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>
+<form class="address-form" id="address-form"><div class="address-wrap"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c4 4 4 8 0 12M8 2c-4 4-4 8 0 12"/></svg><input id="address" aria-keyshortcuts="Meta+L" aria-label="Address or search" data-i18n-aria-label="網址或搜尋" placeholder="Search or enter a URL" data-i18n-placeholder="搜尋或輸入網址" autocomplete="off" spellcheck="false"><kbd class="address-key" aria-hidden="true">⌘ L</kbd></div></form>
+<button class="icon pin" id="pin" data-action="pin" title="Pin: keep the sidebar open" data-i18n-title="釘選：離開時不收合" aria-label="Pin sidebar" data-i18n-aria-label="釘選側欄"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 3 8 0-1 7 3 3v2H6v-2l3-3-1-7ZM12 15v6"/></svg></button>
+<button class="icon external" id="external" data-action="external" title="Open in default browser" data-i18n-title="在預設瀏覽器開啟" aria-label="Open in default browser" data-i18n-aria-label="在預設瀏覽器開啟"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M10 4H4v16h16v-6"/></svg></button>
 <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Page loading" data-i18n-aria-label="網頁載入進度" hidden><i id="progress-bar"></i></div>
 </header>
 <main class="stage" id="stage"><section class="home" id="home" data-empty="true">
@@ -33,11 +33,13 @@
     <div id="empty-state"><button class="pill" id="empty-import" type="button"><span data-i18n="從 Chrome 匯入書籤">Import Chrome bookmarks</span></button></div>
   </div>
 </header>
-<p id="site-limit" class="hint" role="status" hidden></p>
 <div class="home-tools" id="home-tools" hidden>
-  <label class="site-filter-wrap" for="site-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="sr-only" data-i18n="搜尋網站">Search sites</span><input id="site-filter" type="search" placeholder="Search name or URL" data-i18n-placeholder="搜尋名稱或網址" autocomplete="off" spellcheck="false"></label>
+  <label class="site-filter-wrap" for="site-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="sr-only" data-i18n="搜尋網站">Search sites</span><input id="site-filter" type="search" aria-keyshortcuts="/" aria-controls="saved-sites" aria-describedby="filter-help" placeholder="Filter saved sites" data-i18n-placeholder="篩選已存網站" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></label>
+  <span id="filter-help" class="sr-only" data-i18n="依名稱或網址篩選，按 Return 開啟第一個結果。">Filter by name or URL. Press Return to open the first match.</span>
+  <span id="filter-status" class="sr-only" role="status"></span>
   <button class="text-button" id="manage-sites" type="button"><span data-i18n="管理網站">Manage sites</span></button>
 </div>
+<p id="site-limit" class="hint" role="status" hidden></p>
 <p id="site-no-results" class="no-results" role="status" hidden><span data-i18n="找不到符合的網站">No matching sites</span><button id="clear-site-filter" class="pill" type="button"><span data-i18n="清除搜尋">Clear search</span></button></p>
 <div id="site-columns" class="site-columns" aria-hidden="true" hidden>
   <span data-i18n="名稱">Name</span><span data-i18n="網域">Domain</span>
@@ -63,6 +65,7 @@
 <button id="resize-grip" class="resize-grip" title="Drag to resize width and height" data-i18n-title="拖曳調整寬度與高度" aria-label="Resize window" data-i18n-aria-label="拖曳調整視窗大小"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 15 15 5M10 15l5-5"/></svg></button>
 <script>
 // SLIDERUST_I18N
+// SLIDERUST_SETTINGS
 // SLIDERUST_SCRIPT
 </script>
 </body>

@@ -15,8 +15,8 @@ pub const ANIMATION_TICK: Duration = Duration::from_millis(8);
 /// 輪詢游標位置與導覽狀態的間隔。
 pub const POLL_TICK: Duration = Duration::from_millis(32);
 /// 滑出動畫的長度與起點位移。
-pub const SLIDE_DURATION: Duration = Duration::from_millis(180);
-pub const SLIDE_DISTANCE: f64 = 44.0;
+pub const SLIDE_DURATION: Duration = Duration::from_millis(130);
+pub const SLIDE_DISTANCE: f64 = 28.0;
 
 /// 滑出動畫在 `progress`（0 收合、1 完全開啟）時的水平位移與不透明度。
 /// 系統開啟「減少動態效果」時只淡入淡出、不位移。

@@ -14,7 +14,7 @@ mod status_icon;
 use anyhow::{Context, Result, ensure};
 use chrome::Command;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use pad::BrowserPad;
+use pad::{BrowserPad, NavigationUpdate};
 use serde_json::json;
 use sliderust::{
     bookmarks::Bookmark,
@@ -322,11 +322,14 @@ impl App {
         native::set_frame(&self.window, self.frame);
         self.layout()
     }
-    fn layout(&self) -> Result<()> {
-        let size = self
-            .window
+    // 新建頁面與調整尺寸時都以實際內容區為準，避免螢幕縮放與取整造成邊界偏差。
+    fn content_size(&self) -> tao::dpi::LogicalSize<f64> {
+        self.window
             .inner_size()
-            .to_logical::<f64>(self.window.scale_factor());
+            .to_logical(self.window.scale_factor())
+    }
+    fn layout(&self) -> Result<()> {
+        let size = self.content_size();
         self.chrome.set_bounds(wry::Rect {
             position: wry::dpi::LogicalPosition::new(0.0, 0.0).into(),
             size: wry::dpi::LogicalSize::new(size.width, size.height).into(),
@@ -367,7 +370,8 @@ impl App {
                 && pad.load.failure().is_none();
             pad.view.set_visible(shown)?;
         }
-        self.layout()
+        // 尺寸由 reposition／window_resized 負責，新頁面也已由 browser::build 設定 bounds。
+        Ok(())
     }
     fn render(&self) -> Result<()> {
         let active = self.settings.active.and_then(|id| self.pads.get(&id));
@@ -414,8 +418,17 @@ impl App {
             }
             Event::Command(command) => self.command(command, flow)?,
             Event::Title(id, title) => {
-                if let Some(pad) = self.live_view_mut(id) {
-                    pad.title = title;
+                let Some(pad) = self.live_view_mut(id) else {
+                    return Ok(());
+                };
+                if pad.title == title {
+                    return Ok(());
+                }
+                pad.title = title;
+                // 背景頁面的標題保留到切換時才顯示，不重送整份面板狀態。
+                let active = self.settings.active.and_then(|id| self.pads.get(&id));
+                if self.home || active.is_none_or(|pad| pad.view_id != id) {
+                    return Ok(());
                 }
             }
             Event::Load(id, finished, address) => {
@@ -702,30 +715,6 @@ impl App {
         }
         Ok(())
     }
-    // pushState／replaceState 不會觸發載入 callback，直接讀原生導覽狀態。
-    fn refresh_navigation(&mut self) -> Result<bool> {
-        let Some(pad) = self.settings.active.and_then(|id| self.pads.get_mut(&id)) else {
-            return Ok(false);
-        };
-        // 載入狀態要先讀：首次載入失敗時原生 URL 是空的，下面會提早返回。
-        let load_changed = pad.refresh_load();
-        let Some(address) = browser::current_url(&pad.view) else {
-            return Ok(load_changed);
-        };
-        let history = unsafe {
-            (
-                pad.view.webview().canGoBack(),
-                pad.view.webview().canGoForward(),
-            )
-        };
-        let changed =
-            (web_url(&address).is_ok() && pad.address != address) || pad.history != history;
-        if web_url(&address).is_ok() {
-            pad.address = address;
-        }
-        pad.history = history;
-        Ok(changed || load_changed)
-    }
     fn tick(&mut self, flow: &mut ControlFlow) -> Result<()> {
         if self.poll_resize()? {
             return Ok(());
@@ -734,9 +723,14 @@ impl App {
         if self.visible && now.duration_since(self.navigation_checked) >= Duration::from_millis(250)
         {
             self.navigation_checked = now;
-            if self.refresh_navigation()? {
-                self.sync_views()?;
-                self.render()?;
+            if let Some(pad) = self.settings.active.and_then(|id| self.pads.get_mut(&id)) {
+                let update = pad.refresh_navigation();
+                if update == NavigationUpdate::Visibility {
+                    self.sync_views()?;
+                }
+                if update != NavigationUpdate::None {
+                    self.render()?;
+                }
             }
         }
         if let Some(mut probe) = self.smoke_probe.take() {

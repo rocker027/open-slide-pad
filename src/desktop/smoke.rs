@@ -226,6 +226,8 @@ impl Probe {
             Stage::Hidden if !app.visible && app.animation.is_none() => {
                 ensure!(!app.chrome.ns_window().isVisible(), "⌘W 尚未收合原生視窗");
                 app.handle(Event::Command(Command::ShowSettings), flow)?;
+                app.chrome
+                    .evaluate_script("document.getElementById('settings-tab-shortcuts').click()")?;
                 self.stage = Stage::ShortcutForm;
             }
             Stage::ShortcutForm => {
@@ -246,6 +248,8 @@ impl Probe {
             }
             Stage::ShortcutApplied if app.settings.toggle_shortcut.key == "F18" => {
                 verify_shortcut_update(app, flow)?;
+                app.chrome
+                    .evaluate_script("document.getElementById('settings-tab-shortcuts').click()")?;
                 inspect(
                     app,
                     "shortcut_label",
@@ -257,6 +261,9 @@ impl Probe {
                 if let Some(passed) = self.shortcut_label_result {
                     ensure!(passed, "快捷鍵變更後提示未同步");
                     verify_resize(app, flow)?;
+                    app.chrome.evaluate_script(
+                        "document.getElementById('settings-tab-general').click()",
+                    )?;
                     self.stage = Stage::ResizeLayout;
                 }
             }
