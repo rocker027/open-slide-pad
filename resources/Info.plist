@@ -14,5 +14,13 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSServices</key>
+<array><dict>
+    <key>NSMenuItem</key><dict><key>default</key><string>Look Up in Open Slide Pad</string></dict>
+    <key>NSMessage</key><string>lookupSelection</string>
+    <key>NSPortName</key><string>Open Slide Pad</string>
+    <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
+    <key>NSRequiredContext</key><dict/>
+</dict></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict></plist>

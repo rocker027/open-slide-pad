@@ -5,7 +5,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     if let Err(error) = desktop::run() {
         eprintln!("Open Slide Pad 啟動失敗：{error:#}");
-        if !std::env::args().any(|arg| arg == "--smoke-test") {
+        if !std::env::args().any(|arg| arg.ends_with("smoke-test")) {
             desktop::report_error(&format!("{error:#}"));
         }
         std::process::exit(1);

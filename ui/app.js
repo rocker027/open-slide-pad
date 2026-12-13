@@ -52,6 +52,8 @@ function setBackgroundInert(inert) {
 }
 window.closeOverlay = () => {
   if (!overlayMode) return;
+  cancelImport();
+  cancelLookup();
   if ($('overlay').contains(document.activeElement)) document.activeElement.blur();
   overlayMode = null;
   $('overlay').hidden = true;
@@ -63,6 +65,11 @@ window.closeOverlay = () => {
   settingsSection = 'general';
 };
 function dismiss() {
+  if (overlayMode === 'switcher' && switcherFromHidden) {
+    window.closeOverlay();
+    send('hide');
+    return;
+  }
   const target = returnFocus;
   window.closeOverlay();
   send('overlay', {open:false});
@@ -78,11 +85,12 @@ function focusSiteFilter() {
 }
 window.focusAddress = () => {
   window.closeOverlay();
-  if ($('address').readOnly) return focusSiteFilter();
   $('address').focus();
   $('address').select();
 };
 function overlay(title, mode) {
+  if (mode !== 'import') cancelImport();
+  if (mode !== 'lookup') cancelLookup();
   if (overlayMode === 'settings') settingsView = captureSettingsView();
   if (!overlayMode) {
     const active = document.activeElement;
@@ -159,18 +167,25 @@ window.showAddForm = () => {
   element.append(form);
   input.focus();
 };
+window.editSite = id => {
+  const pad = snapshot?.settings.pads.find(p => p.id === id);
+  if (pad) editPad(pad);
+};
 function editPad(pad) {
-  const element = overlay(t('重新命名網站'), 'edit');
+  const element = overlay(t('網站設定'), 'edit');
   const form = document.createElement('form');
   const {fieldLabel, input} = inputField('pad-name', t('在側欄顯示的名稱'), pad.title);
   input.maxLength = 160;
   const count = text('p', '', 'hint');
   input.oninput = () => { count.textContent = t('{count} / 80 字', {count:Array.from(input.value.trim()).length}); };
   input.oninput();
-  form.append(fieldLabel, input, count, text('p', pad.url, 'hint address-hint'), formFeedback(input), submitRow(t('儲存名稱')));
+  form.id = 'site-form';
+  form.append(fieldLabel, input, count, text('p', pad.url, 'hint address-hint'));
+  const readOptions = siteOptions(pad,form);
+  form.append(formFeedback(input), submitRow(t('儲存網站設定')));
   form.onsubmit = event => {
     event.preventDefault();
-    send('rename', {id:pad.id, title:input.value});
+    send('save_site', {id:pad.id, title:input.value,preferences:readOptions()});
   };
   element.append(form, button(t('← 返回設定'), () => window.showSettings('sites'), 'text-button'));
   input.focus();
@@ -194,7 +209,7 @@ function importRow(entry, index) {
 }
 // 書籤可能有數千筆。搜尋涵蓋全部候選，只為正在查看的批次建立控制項。
 const IMPORT_BATCH = 60;
-function bindImportList(entries, remaining, {form, input, results, list, empty, counter, submit}) {
+function bindImportList(batch, entries, remaining, {form, input, results, list, empty, counter, submit}) {
   const selected = new Set();
   const hiddenCount = text('span', '');
   hiddenCount.id = 'import-hidden-count';
@@ -270,13 +285,44 @@ function bindImportList(entries, remaining, {form, input, results, list, empty, 
   };
   form.onsubmit = event => {
     event.preventDefault();
-    if (selected.size) send('import', {indices:[...selected].sort((a,b) => a - b)});
+    if (selected.size && importing?.batch === batch) send('import', {batch, indices:[...selected].sort((a,b) => a - b)});
   };
   appendBatch(false);
 }
-// 候選清單由 Rust 一次推送，不進 render 的狀態；送回的只有索引，避免超過 IPC 訊息上限。
-window.showImport = ({entries, remaining}) => {
-  const fromSettings = overlayMode === 'settings';
+// Rust 保管已驗證的候選清單。每次只領一批，關閉後不再請求，也不接收遲到的結果。
+let importing = null;
+function cancelImport() {
+  if (!importing) return;
+  send('cancel_import', {batch:importing.batch});
+  importing = null;
+}
+window.beginImport = batch => {
+  const fromSettings = overlayMode === 'settings' || !!importing?.fromSettings;
+  cancelImport();
+  const element = overlay(t('從 Chrome 匯入書籤'), 'import');
+  const status = text('p', t('正在讀取書籤…'), 'hint');
+  status.setAttribute('role', 'status');
+  status.id = 'import-status';
+  element.append(status, button(t('取消'), () => fromSettings ? window.showSettings('sites') : dismiss()));
+  importing = {batch, entries:[], fromSettings, status};
+};
+window.failImport = batch => {
+  if (importing?.batch !== batch) return;
+  importing.status.textContent = t('無法讀取書籤，請關閉後重試。');
+  importing = null;
+};
+window.receiveImport = ({batch, offset, entries, more, remaining}) => {
+  if (importing?.batch !== batch || importing.done || importing.entries.length !== offset) return;
+  importing.entries.push(...entries);
+  if (more) {
+    importing.status.textContent = t('已讀取 {count} 筆書籤…', {count:importing.entries.length});
+    send('import_page', {batch, offset:importing.entries.length});
+    return;
+  }
+  importing.done = true;
+  showImport(importing, remaining);
+};
+function showImport({batch, entries, fromSettings}, remaining) {
   const element = overlay(t('從 Chrome 匯入書籤'), 'import');
   const back = button(fromSettings ? t('← 返回設定') : t('← 返回首頁'), () => {
     if (fromSettings) {
@@ -309,7 +355,7 @@ window.showImport = ({entries, remaining}) => {
   results.append(empty, list);
   const actions = submitRow(t('加入所選'));
   actions.lastChild.id = 'import-submit';
-  bindImportList(entries, remaining, {form, input, results, list, empty, counter, submit:actions.lastChild});
+  bindImportList(batch, entries, remaining, {form, input, results, list, empty, counter, submit:actions.lastChild});
   actions.prepend(back);
   form.append(fieldLabel, input, counter, results, actions);
   element.append(form);
@@ -368,7 +414,7 @@ function navigateSiteList(event) {
   }
   if (fromSearch && event.key !== 'ArrowDown') return;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  const rows = Array.from(list.children).filter(row => !row.hidden);
+  const rows = Array.from(list.children).filter(row => !row.hidden && row.tagName === 'BUTTON');
   if (!rows.length) return;
   const current = rows.indexOf(event.target);
   if (!fromSearch && current < 0) return;
@@ -385,18 +431,20 @@ function renderHomeGuidance(state) {
   $('site-count').hidden = empty;
   $('site-limit').hidden = settings.pads.length < MAX_SITES;
   $('site-limit').textContent = t('已加入 20 個網站。要加入新的，請先到「管理網站」移除一個。');
-  $('home-open-help').textContent = settings.hot_edge
+  const pinned = Boolean(settings.pinned || state.pin_once);
+  $('home-open-help').textContent = settings.hot_edge && state.edge_enabled === false
+    ? t('邊緣感應已暫停，可從選單列恢復。') : settings.hot_edge
     ? (settings.side === 'left' ? t('移到螢幕左邊緣，就能再次打開。') : t('移到螢幕右邊緣，就能再次打開。'))
     : t('邊緣開啟已關閉。點選單列的 Open Slide Pad 圖示即可打開。');
-  $('home-hide-help').textContent = settings.pinned
+  $('home-hide-help').textContent = pinned
     ? t('目前固定顯示，游標移開也不會收起。') : t('游標移開會自動收起。想讓側欄留在畫面上，可以固定顯示。');
-  $('home-pin').textContent = settings.pinned ? t('取消固定顯示') : t('固定顯示側欄');
-  $('home-pin').setAttribute('aria-pressed', String(settings.pinned));
+  $('home-pin').textContent = pinned ? t('取消固定顯示') : t('固定顯示側欄');
+  $('home-pin').setAttribute('aria-pressed', String(pinned));
 }
 // 用 ID 找到切換後的按鈕，只捲到可見位置，不改變鍵盤焦點。
 function revealActivePad() {
   if (!snapshot || snapshot.home) return;
-  const active = $(`pad-${snapshot.settings.active}`);
+  const active = $(`pad-${currentId(snapshot)}`);
   active?.scrollIntoView({block:'nearest', inline:'nearest'});
 }
 let railWindowHeight = window.innerHeight;
@@ -407,29 +455,44 @@ window.onresize = () => {
 };
 function renderPads(state, previous, rebuild, translate) {
   if (rebuild) $('pads').replaceChildren();
-  state.settings.pads.forEach((pad, index) => {
+  allTabs(state).forEach((pad, index) => {
+    const temporary = index >= state.settings.pads.length;
+    const numbered = !temporary && index < 9;
     let element = rebuild ? null : $(`pad-${pad.id}`);
     if (rebuild) {
       element = button(padInitial(pad), () => send('select', {id:pad.id}), 'pad');
       element.id = `pad-${pad.id}`;
       element.dataset.tone = String(pad.id % 6);
-      if (index < 9) element.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
+      element.classList.toggle('temporary', temporary);
+      if (temporary && index === state.settings.pads.length) {
+        const label = text('span', '↗ ' + state.temporary.length, 'temporary-caption');
+        label.id = 'rail-temporary-count';
+        label.setAttribute('aria-hidden','true');
+        $('pads').append(label);
+      }
+      if (numbered) element.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
       element.oncontextmenu = event => {
         event.preventDefault();
         send('pad_menu', {id:pad.id});
       };
+      element.onkeydown = event => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault();
+          send('pad_menu', {id:pad.id});
+        }
+      };
       $('pads').append(element);
     }
-    const selected = !state.home && state.settings.active === pad.id;
-    if (rebuild || selected !== (!previous.home && previous.settings.active === pad.id)) {
+    const selected = !state.home && currentId(state) === pad.id;
+    if (rebuild || selected !== (!previous.home && currentId(previous) === pad.id)) {
       element.classList.toggle('active', selected);
       element.setAttribute('aria-pressed', String(selected));
     }
     const sleeping = Boolean(state.sleeping?.includes(pad.id));
     if (!rebuild && !translate && sleeping === Boolean(previous.sleeping?.includes(pad.id))) return;
     element.classList.toggle('sleeping', sleeping);
-    const name = pad.title + (sleeping ? ` · ${t('已休眠')}` : '');
-    element.title = name + (index < 9 ? ` · ⌘${index + 1}` : '');
+    const name = (temporary ? t('臨時瀏覽') + ' (' + state.temporary.length + ') · ' : '') + pad.title + (sleeping ? ` · ${t('已休眠')}` : '');
+    element.title = name + (numbered ? ` · ⌘${index + 1}` : '');
     element.setAttribute('aria-label', name);
   });
 }
@@ -492,23 +555,18 @@ function renderToolbar(state, previous, translate) {
     $('home-button').setAttribute('aria-pressed', String(home));
     $('reload').disabled = $('external').disabled = home;
   }
-  if (translate || settings.pinned !== previous?.settings.pinned) {
-    $('pin').classList.toggle('active', settings.pinned);
-    $('pin').setAttribute('aria-pressed', String(settings.pinned));
-    $('pin').title = settings.pinned ? t('取消固定顯示') : t('釘選：離開時不收合');
+  if (translate || settings.pinned !== previous?.settings.pinned || state.pin_once !== previous?.pin_once) {
+    const pinned = Boolean(settings.pinned || state.pin_once);
+    $('pin').classList.toggle('active', pinned);
+    $('pin').setAttribute('aria-pressed', String(pinned));
+    $('pin').title = pinned ? t('取消固定顯示') : t('釘選：離開時不收合');
   }
   if (homeChanged || state.back !== previous?.back) $('back').disabled = home || !state.back;
   if (homeChanged || state.forward !== previous?.forward) $('forward').disabled = home || !state.forward;
   if (homeChanged || translate || settings.pads.length !== previous?.settings.pads.length) {
     const field = $('address');
-    const full = home && settings.pads.length >= MAX_SITES;
-    if (field.readOnly !== full) {
-      field.readOnly = full;
-      if (full) field.removeAttribute('aria-keyshortcuts');
-      else field.setAttribute('aria-keyshortcuts', 'Meta+L');
-      $('site-filter').setAttribute('aria-keyshortcuts', full ? '/ Meta+L' : '/');
-    }
-    field.placeholder = full ? t('已達 20 個網站上限') : home ? t('輸入網址或關鍵字以新增網站') : t('搜尋或輸入網址');
+    field.readOnly = false;
+    field.placeholder = home ? t('臨時開啟網址或搜尋') : t('搜尋或輸入網址');
     field.setAttribute('aria-label', home ? field.placeholder : t('網址或搜尋'));
   }
   const address = home ? '' : (state.address || '');
@@ -541,15 +599,17 @@ window.render = state => {
     localizeDocument();
   }
   const padsChanged = !samePads(before?.pads, settings.pads);
-  const selectionChanged = before?.active !== settings.active || previous?.home !== state.home;
+  const temporaryChanged = !samePads(previous?.temporary || [], state.temporary || []);
+  const selectionChanged = currentId(previous) !== currentId(state) || previous?.home !== state.home;
   const sleepingChanged = previous?.sleeping?.length !== state.sleeping?.length
     || state.sleeping?.some((id, index) => previous.sleeping[index] !== id);
   const refreshSettings = overlayMode === 'settings' && (
     padsChanged || translate || preferencesChanged(previous, state));
   if (refreshSettings) settingsView = captureSettingsView();
   snapshot = state;
-  if (padsChanged || selectionChanged || sleepingChanged || translate) renderPads(state, previous, padsChanged, translate);
-  if (padsChanged || selectionChanged) revealActivePad();
+  const rebuild = padsChanged || temporaryChanged;
+  if (rebuild || selectionChanged || sleepingChanged || translate) renderPads(state, previous, rebuild, translate);
+  if (rebuild || selectionChanged) revealActivePad();
   if (!before || Boolean(before.pads.length) !== Boolean(settings.pads.length)) {
     $('suggestions').open = settings.pads.length === 0;
   }
@@ -559,14 +619,17 @@ window.render = state => {
     renderAddControls(settings.pads.length >= MAX_SITES);
   }
   if (padsChanged || translate || before.side !== settings.side || before.hot_edge !== settings.hot_edge
-      || before.pinned !== settings.pinned) renderHomeGuidance(state);
+      || before.pinned !== settings.pinned || state.pin_once !== previous?.pin_once
+      || state.edge_enabled !== previous?.edge_enabled) renderHomeGuidance(state);
   renderToolbar(state, previous, translate);
   renderStatus(state, previous, translate);
+  renderTemporary(state, temporaryChanged || !previous || translate);
   if (refreshSettings) renderSettings($('overlay'));
 };
 document.querySelectorAll('[data-action]').forEach(element => {
   element.onclick = () => send(element.dataset.action);
 });
+$('keep-tab').onclick = () => tabAction(currentId(snapshot), 'keep');
 $('add').onclick = $('hero-add').onclick = () => send('new_pad');
 $('empty-import').onclick = () => send('show_import');
 $('settings').onclick = () => send('show_settings');
@@ -613,10 +676,6 @@ $('resize-grip').onclick = event => {
 };
 $('address-form').onsubmit = event => {
   event.preventDefault();
-  if ($('address').readOnly) {
-    $('manage-sites').click();
-    return;
-  }
   send('navigate', {address:$('address').value});
   $('address').blur();
 };

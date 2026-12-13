@@ -114,8 +114,13 @@ impl App {
             self.frame = previous;
             return self.layout();
         }
+        let sized = if (target.width - previous.width).abs() > 0.5 {
+            self.settings
+                .resized(self.width_site(), target.width.max(MIN_WIDTH))?
+        } else {
+            self.settings.clone()
+        };
         let updated = Settings {
-            width: target.width.max(MIN_WIDTH),
             height: if (target.height - previous.height).abs() > 0.5 {
                 Some(target.height.max(MIN_HEIGHT))
             } else {
@@ -123,7 +128,7 @@ impl App {
             },
             top_offset: (self.screen.bottom + self.screen.height - target.bottom - target.height)
                 .max(MARGIN),
-            ..self.settings.clone()
+            ..sized
         };
         if let Err(error) = self.commit(updated) {
             self.frame = previous;

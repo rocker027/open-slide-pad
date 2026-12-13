@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use url::Url;
 
 pub const MAX_PADS: usize = 20;
+pub(crate) const MAX_JS_ID: u64 = (1 << 53) - 1;
 pub const SLEEP_MINUTES: [u16; 6] = [0, 5, 15, 30, 60, 120];
 
 fn default_sleep_after_minutes() -> u16 {
@@ -37,6 +38,7 @@ pub fn web_url(input: &str) -> Result<Url> {
         "網址格式不正確"
     );
     let parsed = Url::parse(input)?;
+    ensure!(parsed.as_str().len() <= 8192, "網址格式不正確");
     ensure!(
         matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some(),
         "僅支援 http 與 https 網址"
@@ -186,6 +188,12 @@ pub struct Settings {
     pub sleep_when_hidden: bool,
     #[serde(default)]
     pub toggle_shortcut: Shortcut,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_shortcut: Option<Shortcut>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lookup_services: Vec<crate::lookup::LookupService>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_preferences: BTreeMap<u64, crate::preferences::SitePreferences>,
     /// 本版不認得的頂層欄位。原樣保留並寫回，舊版開過新版設定後不會把新欄位洗掉。
     #[serde(flatten)]
     pub unknown_fields: BTreeMap<String, serde_json::Value>,
@@ -208,6 +216,9 @@ impl Default for Settings {
             sleep_after_minutes: default_sleep_after_minutes(),
             sleep_when_hidden: false,
             toggle_shortcut: Shortcut::default(),
+            switch_shortcut: None,
+            lookup_services: Vec::new(),
+            site_preferences: BTreeMap::new(),
             unknown_fields: BTreeMap::new(),
         }
     }
@@ -225,7 +236,24 @@ impl Settings {
 
     pub fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "設定版本不支援，原檔已保留");
+        ensure!((1..=MAX_JS_ID).contains(&self.next_id), "網站識別碼不正確");
         self.toggle_shortcut.validate()?;
+        crate::lookup::validate_services(&self.lookup_services)?;
+        if let Some(shortcut) = &self.switch_shortcut {
+            shortcut.validate()?;
+            ensure!(
+                shortcut != &self.toggle_shortcut,
+                "顯示側欄與快速切換不能使用相同快捷鍵"
+            );
+            ensure!(
+                !shortcut.conflicts_with_zoom(),
+                "此組合已保留給 App 或文字編輯，請加入其他修飾鍵"
+            );
+        }
+        for (&id, preferences) in &self.site_preferences {
+            ensure!(id > 0 && id < self.next_id, "網站識別碼不正確");
+            preferences.validate()?;
+        }
         ensure!(
             SLEEP_MINUTES.contains(&self.sleep_after_minutes),
             "休眠時間不支援"
@@ -290,6 +318,7 @@ impl Settings {
         };
         let mut updated = self.clone();
         updated.pads.remove(index);
+        updated.site_preferences.remove(&id);
         if self.active == Some(id) {
             updated.active = updated
                 .pads

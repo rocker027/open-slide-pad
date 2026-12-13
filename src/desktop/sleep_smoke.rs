@@ -17,25 +17,44 @@ use wry::WebViewExtMacOS;
 
 const PAGE: &str = "<!doctype html><title>Sleep fixture</title><form id='compose'><textarea id='draft' name='draft'></textarea></form><div style='height:4000px'>Sleep fixture</div>";
 
-struct Fixture {
-    address: String,
+pub(super) struct Fixture {
+    pub(super) address: String,
+    pub(super) waiting: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = format!("http://{}/", listener.local_addr()?);
         let stopped = Arc::new(AtomicBool::new(false));
+        let waiting = Arc::new(AtomicBool::new(false));
+        let hold = waiting.clone();
         let stop = stopped.clone();
         let worker = thread::spawn(move || {
+            let mut held_once = false;
             while !stop.load(Ordering::Relaxed) {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                     let mut request = [0; 2048];
                     let _ = stream.read(&mut request);
+                    // 只攔截第一次請求，以免將伺服器的人工延遲計入休眠後的喚醒時間。
+                    if (request.starts_with(b"GET /held ") && !held_once)
+                        || request.starts_with(b"GET /cancel ")
+                    {
+                        held_once = true;
+                        hold.store(true, Ordering::Release);
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while hold.load(Ordering::Acquire)
+                            && !stop.load(Ordering::Relaxed)
+                            && Instant::now() < deadline
+                        {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        hold.store(false, Ordering::Release);
+                    }
                     let response = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
                         PAGE.len()
@@ -48,6 +67,7 @@ impl Fixture {
         });
         Ok(Self {
             address,
+            waiting,
             stopped,
             worker: Some(worker),
         })
@@ -130,7 +150,7 @@ impl Probe {
             Stage::Ready if app.chrome_ready && app.page_loaded => {
                 self.source = app.settings.active.context("smoke 網站不存在")?;
                 ensure!(!app.settings.sleep_when_hidden, "收起後休眠預設應關閉");
-                app.handle(Event::Command(Command::ShowSettings), flow)?;
+                app.handle(Event::Command(Command::ShowSettings {}), flow)?;
                 app.chrome.evaluate_script("(() => { const select = document.getElementById('sleep-select'); select.value = '30'; select.dispatchEvent(new Event('change')); })()")?;
                 self.stage = Stage::Settings;
             }
@@ -166,7 +186,7 @@ impl Probe {
             Stage::Background
                 if app.page_loaded && app.pads.values().all(|pad| !pad.load.is_loading()) =>
             {
-                self.old_view_id = app.pads[&self.source].view_id;
+                self.old_view_id = app.pads[&self.source].view_id();
                 self.weak = Some(Weak::from_retained(&app.pads[&self.source].view.webview()));
                 let deadline = app.sleep_wake(Instant::now()).context("缺少休眠排程")?;
                 let original = (
@@ -197,17 +217,39 @@ impl Probe {
             Stage::Released if self.weak.as_ref().unwrap().load().is_none() => {
                 app.handle(Event::Command(Command::Select { id: self.source }), flow)?;
                 ensure!(
-                    app.pads[&self.source].view_id != self.old_view_id,
+                    app.pads[&self.source].view_id() != self.old_view_id,
                     "恢復未建立新世代"
                 );
-                app.handle(Event::Title(self.old_view_id, "stale".into()), flow)?;
                 app.handle(
-                    Event::Load(self.old_view_id, true, "https://example.com/stale".into()),
+                    Event::Title(
+                        super::browser::Source {
+                            view_id: self.old_view_id,
+                            request: 0,
+                        },
+                        "stale".into(),
+                    ),
+                    flow,
+                )?;
+                app.handle(
+                    Event::Load(
+                        super::browser::Source {
+                            view_id: self.old_view_id,
+                            request: 0,
+                        },
+                        true,
+                        "https://example.com/stale".into(),
+                    ),
                     flow,
                 )?;
                 app.handle(Event::Crashed(self.old_view_id), flow)?;
                 app.handle(
-                    Event::Popup(self.old_view_id, "https://example.com/stale".into()),
+                    Event::Popup(
+                        super::browser::Source {
+                            view_id: self.old_view_id,
+                            request: 0,
+                        },
+                        "https://example.com/stale".into(),
+                    ),
                     flow,
                 )?;
                 ensure!(
@@ -300,9 +342,25 @@ impl Probe {
             }
             Stage::HiddenReleased if self.native_released() => {
                 let next_view_id = app.next_view_id;
-                app.handle(Event::Title(self.old_view_id, "hidden stale".into()), flow)?;
                 app.handle(
-                    Event::Load(self.old_view_id, true, "https://example.com/stale".into()),
+                    Event::Title(
+                        super::browser::Source {
+                            view_id: self.old_view_id,
+                            request: 0,
+                        },
+                        "hidden stale".into(),
+                    ),
+                    flow,
+                )?;
+                app.handle(
+                    Event::Load(
+                        super::browser::Source {
+                            view_id: self.old_view_id,
+                            request: 0,
+                        },
+                        true,
+                        "https://example.com/stale".into(),
+                    ),
                     flow,
                 )?;
                 app.handle(Event::Crashed(self.old_view_id), flow)?;
@@ -328,7 +386,7 @@ impl Probe {
                 self.stage = Stage::SettingsOverlay;
             }
             Stage::SettingsOverlay if self.native_released() => {
-                self.verify_overlay_restore(app, flow, Command::ShowSettings)?;
+                self.verify_overlay_restore(app, flow, Command::ShowSettings {})?;
                 self.stage = Stage::SettingsRestored;
             }
             Stage::SettingsRestored if self.current_loaded(app) => {
@@ -336,7 +394,7 @@ impl Probe {
                 self.stage = Stage::NewPadOverlay;
             }
             Stage::NewPadOverlay if self.native_released() => {
-                self.verify_overlay_restore(app, flow, Command::NewPad)?;
+                self.verify_overlay_restore(app, flow, Command::NewPad {})?;
                 self.stage = Stage::HiddenResult;
             }
             Stage::HiddenResult if self.current_loaded(app) => {
@@ -361,7 +419,7 @@ impl Probe {
     }
 
     fn sleep_hidden_current(&mut self, app: &mut App) -> Result<()> {
-        self.old_view_id = app.pads[&self.source].view_id;
+        self.old_view_id = app.pads[&self.source].view_id();
         self.weak = Some(Weak::from_retained(&app.pads[&self.source].view.webview()));
         app.hide();
         let deadline = app
@@ -391,7 +449,7 @@ impl Probe {
         ensure!(
             app.visible
                 && app.pads.get(&self.source).is_some_and(|pad| {
-                    pad.view_id != self.old_view_id
+                    pad.view_id() != self.old_view_id
                         && pad.title != "hidden stale"
                         && pad.load.failure().is_none()
                 })

@@ -30,13 +30,29 @@ pub fn chrome_root() -> Result<PathBuf> {
 
 /// 讀取根目錄下每個 profile 的書籤檔，依網址去重並保留首次出現的順序。根目錄不存在視為沒有書籤。
 pub fn collect(root: &Path) -> Result<Vec<Bookmark>> {
+    collect_cancellable(root, || false)
+}
+
+pub fn collect_cancellable(root: &Path, cancelled: impl Fn() -> bool) -> Result<Vec<Bookmark>> {
+    if cancelled() {
+        return Ok(vec![]);
+    }
     let mut seen = HashSet::new();
     let mut bookmarks = Vec::new();
     for path in profile_files(root)? {
+        if cancelled() {
+            return Ok(vec![]);
+        }
         // 錯誤只帶檔案路徑：書籤名稱與網址不進日誌與提示。
         let context = || format!("無法讀取 Chrome 書籤：{}", path.display());
         let bytes = read_capped(&path).with_context(context)?;
-        for bookmark in parse(&bytes).with_context(context)? {
+        if cancelled() {
+            return Ok(vec![]);
+        }
+        for bookmark in parse_while(&bytes, &cancelled).with_context(context)? {
+            if cancelled() {
+                return Ok(vec![]);
+            }
             if seen.insert(bookmark.url.clone()) {
                 bookmarks.push(bookmark);
             }
@@ -79,6 +95,10 @@ fn read_capped(path: &Path) -> Result<Vec<u8>> {
 
 /// 解析單一書籤檔的內容。只回傳 `type == "url"` 且通過 `web_url` 的節點。
 pub fn parse(bytes: &[u8]) -> Result<Vec<Bookmark>> {
+    parse_while(bytes, &|| false)
+}
+
+fn parse_while(bytes: &[u8], cancelled: &impl Fn() -> bool) -> Result<Vec<Bookmark>> {
     // serde_json 的遞迴上限（128 層）同時限制資料夾深度；超過就整份拒絕。
     let document: Value = serde_json::from_slice(bytes).context("書籤檔不是有效的 JSON")?;
     let mut pending: Vec<&Value> = document
@@ -89,6 +109,9 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Bookmark>> {
     let mut bookmarks = Vec::new();
     // 走訪用自己的堆疊而不用遞迴；深度已由解析階段限制，這裡只是不讓走訪本身吃呼叫堆疊。
     while let Some(node) = pending.pop() {
+        if cancelled() {
+            return Ok(vec![]);
+        }
         match node.get("type").and_then(Value::as_str) {
             Some("url") => bookmarks.extend(bookmark_from(node)),
             Some("folder") => {
@@ -105,8 +128,6 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Bookmark>> {
 fn bookmark_from(node: &Value) -> Option<Bookmark> {
     let parsed = web_url(node.get("url")?.as_str()?).ok()?;
     let url = parsed.to_string();
-    // 百分比編碼會讓輸出比輸入長；以實際要保存的字串再驗一次，保證候選一定通過 Settings::validate。
-    web_url(&url).ok()?;
     let name: String = node
         .get("name")
         .and_then(Value::as_str)
@@ -139,6 +160,27 @@ pub fn select(candidates: &[Bookmark], indices: &[usize]) -> Result<Vec<Bookmark
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn cancellation_discards_partial_results() {
+        let file = file(
+            vec![
+                url("One", "https://one.test"),
+                url("Two", "https://two.test"),
+            ],
+            vec![],
+        );
+        let count = std::cell::Cell::new(0);
+        assert!(
+            parse_while(&file, &|| {
+                count.set(count.get() + 1);
+                count.get() > 2
+            })
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(parse(&file).unwrap().len(), 2);
+    }
 
     fn url(name: &str, url: &str) -> Value {
         json!({"type": "url", "name": name, "url": url, "id": "1", "guid": "g"})
@@ -359,8 +401,11 @@ mod tests {
         let short = "https://example.com/?q=a b";
         assert_eq!(spaces.len(), 8192);
         assert!(cjk.len() <= 8192, "CJK 案例須在輸入上限內");
-        // 兩個案例都通過第一次 web_url，只會被序列化後的第二次檢查擋下。
-        assert!(web_url(&spaces).is_ok() && web_url(&cjk).is_ok());
+        // 原始位元組數合規，百分比編碼後超限。所有入口都由 web_url 統一擋下。
+        for candidate in [&spaces, &cjk] {
+            assert!(url::Url::parse(candidate).unwrap().as_str().len() > 8192);
+            assert!(web_url(candidate).is_err());
+        }
         let bookmarks = parse(&file(
             vec![
                 url("spaces", &spaces),

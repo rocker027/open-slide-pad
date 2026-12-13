@@ -30,7 +30,7 @@ impl NavigationUpdate {
 
 pub(super) struct BrowserPad {
     pub(super) view: WebView,
-    pub(super) view_id: u64,
+    pub(super) navigation: browser::Navigation,
     pub(super) sleep: SleepTimer,
     pub(super) title: String,
     pub(super) address: String,
@@ -42,6 +42,38 @@ pub(super) struct BrowserPad {
 }
 
 impl BrowserPad {
+    pub(super) fn view_id(&self) -> u64 {
+        self.navigation.source().view_id
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        // SAFETY: 主執行緒在 Wry 擁有的 WebView 生命週期內讀取狀態。
+        self.load.is_loading() || unsafe { self.view.webview().isLoading() }
+    }
+
+    pub(super) fn visit(&mut self, address: String) -> Result<()> {
+        web_url(&address)?;
+        self.view.load_url(&address)?;
+        self.navigation.advance();
+        self.pending = Some(address);
+        self.load.request();
+        Ok(())
+    }
+
+    // 同一個 view 也會連續導覽。排隊的 A 完成事件不可結束已開始的 B。
+    pub(super) fn accepts_load(&self, address: &str, finished: bool) -> bool {
+        let current = browser::current_url(&self.view);
+        // SAFETY: 主執行緒在 Wry 擁有的 WebView 生命週期內讀取狀態。
+        let loading = unsafe { self.view.webview().isLoading() };
+        accepts_load(
+            address,
+            current.as_deref(),
+            finished,
+            loading,
+            self.pending.as_deref(),
+        )
+    }
+
     /// 進度、網址與歷史只影響控制面板。只有進出失敗頁才要切換原生頁面的可見性。
     pub(super) fn refresh_navigation(&mut self) -> NavigationUpdate {
         let was_failed = self.load.failure().is_some();
@@ -64,6 +96,15 @@ impl BrowserPad {
             let view = self.view.webview();
             (view.canGoBack(), view.canGoForward())
         };
+        // 停止載入或在同份文件的歷史中前後移動時，WebKit 可能不再送出 commit。
+        if self.navigation.document().is_none()
+            && self.pending.is_none()
+            && self.load.failure().is_none()
+            && !self.loading()
+            && web_url(&address).is_ok()
+        {
+            self.navigation.resume_document();
+        }
         let moved = self.address != address && web_url(&address).is_ok();
         if moved {
             self.address = address;
@@ -92,19 +133,47 @@ impl BrowserPad {
     /// 重新載入；失敗畫面上則重試當初要求的網址（失敗的載入沒有可 reload 的頁面）。
     pub(super) fn reload(&mut self) -> Result<()> {
         if self.load.failure().is_none() {
-            unsafe { self.view.webview().reload() };
+            if unsafe { self.view.webview().reload() }.is_some() {
+                self.navigation.advance();
+            }
             return Ok(());
         }
         let target = self.pending.clone().unwrap_or_else(|| self.address.clone());
-        self.view.load_url(&target)?;
-        self.load.request();
-        Ok(())
+        self.visit(target)
     }
+}
+
+fn accepts_load(
+    address: &str,
+    current: Option<&str>,
+    finished: bool,
+    loading: bool,
+    pending: Option<&str>,
+) -> bool {
+    if current != Some(address) {
+        return false;
+    }
+    if finished && loading {
+        return false;
+    }
+    // 重導向的目標網址可能不同，等 WebKit 確認載入完成再接受。
+    finished || pending.is_none_or(|requested| requested == address)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LoadWatch, NavigationUpdate};
+    use super::{LoadWatch, NavigationUpdate, accepts_load};
+
+    #[test]
+    fn stale_load_cannot_complete_a_later_request() {
+        let a = "https://old.test/";
+        let b = "https://new.test/";
+        assert!(!accepts_load(a, Some(b), true, false, Some(b)));
+        assert!(!accepts_load(a, Some(a), true, true, Some(b)));
+        assert!(!accepts_load(a, Some(a), false, true, Some(b)));
+        assert!(accepts_load(b, Some(b), false, true, Some(b)));
+        assert!(accepts_load(a, Some(a), true, false, Some(b))); // redirect
+    }
 
     #[test]
     fn progress_and_history_leave_views_alone_but_failure_and_recovery_switch_views() {

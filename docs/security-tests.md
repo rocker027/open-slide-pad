@@ -98,8 +98,29 @@
 | 同一網址出現在多個檔案或 profile、`https://a.com` 與 `https://a.com/` | 以正規化網址去重，保留首次順序 | collect 測試 |
 | 根目錄本身的 `Bookmarks`、非目錄項目、沒有書籤檔的 profile | 忽略 | collect 測試 |
 | 控制面板回傳越界或重複的索引 | 越界回報候選過期，整批拒絕；重複去重後依書籤順序加入 | `bookmarks::select` 單元測試 |
-| 網址百分比編碼後超過 8192 位元組（輸入剛好 8192 且含中段空白或非 ASCII） | 不進候選；候選一律以實際保存的字串再過一次 `web_url`，`Settings::import` 的 validate 不會整批擋下 | bookmarks 測試（8192 含空白、8115 CJK 兩個輸入都先通過 `web_url`，序列化後被擋） |
+| 網址百分比編碼後超過 8192 位元組（輸入剛好 8192 且含中段空白或非 ASCII） | 由 `web_url` 同時檢查輸入及輸出，不進候選 | bookmarks 測試（含空白和中文字的兩個輸入均在序列化後超限） |
 | 同一批選取含重複網址 | 只加一次 | `Settings::import` 測試 |
 | 關閉挑選畫面、找不到使用者目錄 | 候選清空；只讓匯入失敗，不影響 App 啟動 | bookmark_import／desktop source trace |
 | 匯入後超過 20 個、所選都已在側欄 | 整批拒絕，不部分寫入；記憶體與磁碟不變 | `Settings::import` 測試 |
 | 候選標題／網址進入控制面板 | JSON 序列化後只以 textContent 呈現 | Node DOM regression（`<b>x</b>` 名稱） |
+
+
+## 常用網站、臨時分頁與查詢
+
+| 入口或時序 | 預期結果 | 可重跑的檢查 |
+| --- | --- | --- |
+| 網址列輸入失敗、重試及回到原頁 | 未經明確設定，不更新常用起始網址 | `--smoke-test`、`desktop::pad` |
+| 同一 WebView 連續要求相同網址，或休眠後收到舊標題、完成和彈窗事件 | 視圖及導覽識別碼都要對應，舊事件不改變新頁 | 工作區與休眠原生測試 |
+| 已要求載入 B，延遲回應期間 A 才改標題和呼叫 window.open | 拒絕舊文件的標題、彈窗與完成事件。B 正常顯示，停止後續導覽及同頁上一頁後仍能收新事件 | `desktop::browser::tests`、工作區原生測試的 `late_document` 與 `stop_history_events` |
+| 20 個常用網站、5 個臨時頁及復原超額 | 獨立計算容量，不驅逐已有頁面。臨時選取不消耗保存的 ID | `session::tests`、`test-workspace.cjs` |
+| 保留頁面、關閉、復原及結束時批次保存 | 保留縮放與選取。批次含無效網址或超額時不部分寫入。未提交表單不保證恢復 | `session::tests`、工作區原生測試 |
+| 本機 IPC 來源錯誤、超過 16 KiB、額外欄位、錯誤型別或重複命令 | 解析階段拒絕。無參數命令也不能帶額外欄位。外部網頁不註冊 IPC | `desktop::chrome::tests`、`desktop/browser.rs` |
+| 選字超長、控制字元、換行、方向覆寫、標記、參數插入 | 拒絕不合法文字。其餘以純文字預覽，單一參數編碼後仍維持原目的地 | `tests/lookup_flow.rs`、`test-workspace.cjs` |
+| 自訂服務使用非 HTTPS、可變主機、帳密、片段、重複參數或無效樣板 | 建立及載入時都驗證。網址必須能容納最長的百分比編碼選字 | `tests/lookup_flow.rs`、`tests/settings_contract.rs` |
+| 改選服務後按舊確認、取消與改選交錯、重複送出或被新選字取代 | 核對一次性預覽編號和服務索引。關閉即作廢。不讀一般剪貼簿 | `tests/lookup_flow.rs`、工作區原生測試 |
+| 書籤讀取被取消、重開、過期頁面或舊索引 | 只接受目前批次，傳完才能提交，取消與成功後失效 | `desktop::bookmark_import::tests`、`test-panel.cjs` |
+| 設定檔新舊格式、超大寫入、捷徑衝突、無法精確表示的 ID | 保留未知頂層欄位。拒絕無效偏好及超限寫入，不覆蓋舊檔 | `tests/settings_contract.rs`、`storage::tests` |
+| 系統登入項目遭停用、未核准、未安裝或無法取得 | 不預設註冊成功。顯示實際狀態，只有明確操作才能要求變更 | `desktop::login::tests`、`test-workspace.cjs` |
+| 呼叫測試模式但資料夾非空或未指定 | 先拒絕，不建立測試網頁或改寫設定 | `desktop::probes::tests` |
+
+原生工作區測試使用合成文字及獨立的 NSPasteboard，驗到預覽、變更服務與取消。它不會呼叫真正的第三方查詢、申請開機啟動或登出系統。完整的系統「服務」選單與重新登入仍需另行驗收。

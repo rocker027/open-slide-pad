@@ -4,18 +4,46 @@ use serde::Deserialize;
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
+// 空參數也使用空結構。Serde 的 unit variant 會忽略多餘欄位。
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Ready,
-    BeginResize,
-    FullHeight,
+    Ready {},
+    BeginResize {},
+    FullHeight {},
     SetLanguage {
         language: sliderust::i18n::Language,
     },
     SetShortcut {
         shortcut: sliderust::shortcut::Shortcut,
     },
+    SetSwitchShortcut {
+        shortcut: sliderust::shortcut::Shortcut,
+    },
+    ClearSwitchShortcut {},
+    SetLogin {
+        enabled: bool,
+    },
+    OpenLoginSettings {},
+    AddService {
+        service: sliderust::lookup::LookupService,
+    },
+    RemoveService {
+        service: sliderust::lookup::LookupService,
+    },
+    ChooseService {
+        token: u32,
+        service: usize,
+    },
+    Lookup {
+        token: u32,
+        service: usize,
+    },
+    CancelLookup {
+        token: u32,
+    },
+    Switcher {},
+    Previous {},
     SetSleep {
         minutes: u16,
     },
@@ -31,63 +59,87 @@ pub enum Command {
     Remove {
         id: u64,
     },
+    TabAction {
+        id: u64,
+        operation: super::tabs::TabAction,
+    },
     PadMenu {
         id: u64,
     },
-    Rename {
+    SaveSite {
         id: u64,
         title: String,
+        preferences: sliderust::preferences::SitePreferences,
+    },
+    Zoom {
+        operation: super::site::Zoom,
     },
     Move {
         id: u64,
         position: usize,
     },
-    UndoRemove,
-    ShowImport,
+    UndoRemove {},
+    ShowImport {},
+    ImportPage {
+        batch: u32,
+        offset: usize,
+    },
+    CancelImport {
+        batch: u32,
+    },
     Import {
+        batch: u32,
         indices: Vec<usize>,
     },
-    FocusAddress,
-    NewPad,
-    ShowSettings,
+    FocusAddress {},
+    NewPad {},
+    ShowSettings {},
     SelectIndex {
         index: usize,
     },
     Navigate {
         address: String,
     },
-    Back,
-    Forward,
-    Reload,
-    Stop,
-    DismissFailure,
-    Home,
-    Hide,
-    Pin,
+    Back {},
+    Forward {},
+    Reload {},
+    Stop {},
+    DismissFailure {},
+    Home {},
+    Hide {},
+    Pin {},
     Overlay {
         open: bool,
     },
-    Side,
+    Side {},
     Width {
         width: f64,
     },
-    HotEdge,
-    External,
-    Quit,
+    HotEdge {},
+    PinOnce {},
+    PauseEdge {},
+    Presentation {},
+    External {},
+    Quit {},
 }
 
-pub fn build(window: &Window, proxy: EventLoopProxy<Event>) -> Result<WebView> {
+fn decode_command(request: &wry::http::Request<String>) -> Option<Command> {
+    if *request.uri() != "about:blank" || request.body().len() > 16 * 1024 {
+        return None;
+    }
+    serde_json::from_str(request.body()).ok()
+}
+
+pub fn build(window: &Window, proxy: EventLoopProxy<Event>, ephemeral: bool) -> Result<WebView> {
     Ok(WebViewBuilder::new()
         .with_html(document())
+        .with_incognito(ephemeral)
         .with_devtools(false)
         .with_accept_first_mouse(true)
         .with_navigation_handler(|url| url == "about:blank")
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_ipc_handler(move |request| {
-            if *request.uri() != "about:blank" || request.body().len() > 16384 {
-                return;
-            }
-            if let Ok(command) = serde_json::from_str::<Command>(request.body()) {
+            if let Some(command) = decode_command(&request) {
                 let _ = proxy.send_event(Event::Command(command));
             }
         })
@@ -110,10 +162,16 @@ fn document() -> String {
             &include_str!("../../ui/i18n.js")
                 .replace("/* SLIDERUST_ENGLISH */", sliderust::i18n::ENGLISH_CATALOG),
         )
+        .replace("// SLIDERUST_TABS", include_str!("../../ui/tabs.js"))
         .replace(
             "// SLIDERUST_SETTINGS",
             include_str!("../../ui/settings.js"),
         )
+        .replace(
+            "// SLIDERUST_SWITCHER",
+            include_str!("../../ui/switcher.js"),
+        )
+        .replace("// SLIDERUST_LOOKUP", include_str!("../../ui/lookup.js"))
         .replace("// SLIDERUST_SCRIPT", include_str!("../../ui/app.js"))
         .replace("/* SLIDERUST_VERSION */", env!("CARGO_PKG_VERSION"))
 }
@@ -121,6 +179,54 @@ fn document() -> String {
 #[cfg(test)]
 mod tests {
     use super::super::browser::{RAIL_WIDTH, STATUS_HEIGHT, TOOLBAR_HEIGHT};
+
+    #[test]
+    fn only_local_size_bounded_commands_are_dispatched() {
+        let request = |uri: &str, body: &str| {
+            let msg = wry::http::Request::builder()
+                .uri(uri)
+                .body(body.to_string())
+                .unwrap();
+            super::decode_command(&msg)
+        };
+        let command = r#"{"action":"quit"}"#;
+        assert!(request("about:blank", command).is_some());
+        for uri in ["https://example.org/", "about:srcdoc", "/"] {
+            assert!(request(uri, command).is_none());
+        }
+        let huge = format!("{command}{}", " ".repeat(16 * 1024));
+        assert!(request("about:blank", &huge).is_none());
+        assert!(request("about:blank", r#"{"action":"quit","action":"quit"}"#).is_none());
+    }
+
+    #[test]
+    fn import_requires_an_explicit_batch_and_rejects_untrusted_fields() {
+        use serde_json::{from_value, json};
+        for payload in [
+            json!({"action":"quit", "extra":true}),
+            json!({"action":"clear_switch_shortcut", "shortcut":null}),
+            json!({"action":"set_login", "enabled":"yes"}),
+            json!({"action":"open_login_settings", "url":"https://bad.test/"}),
+            json!({"action":"save_site", "id":1, "title":"a","preferences":{"path":"/tmp"}}),
+            json!({"action":"choose_service", "token":3, "service":0, "text":"foo"}),
+            json!({"action":"import", "indices":[0]}),
+            json!({"action":"import", "batch":"1", "indices":[0]}),
+            json!({"action":"import", "batch":1,"indices":[0],"address":"https://untrusted.test"}),
+            json!({"action":"tab_action", "id":1, "operation":"keep", "address":"file:///tmp"}),
+            json!({"action":"lookup", "token":1, "service":0, "url":"javascript:void(0)"}),
+        ] {
+            assert!(
+                from_value::<super::Command>(payload.clone()).is_err(),
+                "{payload}"
+            );
+        }
+        assert!(
+            from_value::<super::Command>(json!({
+                "action":"import", "batch":1, "indices":[0]
+            }))
+            .is_ok()
+        );
+    }
 
     #[test]
     fn sleep_when_hidden_command_accepts_only_an_explicit_boolean() {

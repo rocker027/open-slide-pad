@@ -11,12 +11,15 @@ pub fn keep_awake(selected: bool, visible: bool, sleep_when_hidden: bool) -> boo
 #[derive(Default)]
 pub struct SleepTimer {
     background_since: Option<Instant>,
+    retry: Option<(u16, Instant)>,
+    pause_until: Option<Instant>,
 }
 
 impl SleepTimer {
     pub fn update(&mut self, kept_awake: bool, now: Instant) {
         if kept_awake {
             self.background_since = None;
+            self.retry = None;
         } else {
             self.background_since.get_or_insert(now);
         }
@@ -26,8 +29,36 @@ impl SleepTimer {
         if minutes == 0 {
             return None;
         }
-        self.background_since?
-            .checked_add(Duration::from_secs(u64::from(minutes) * 60))
+        let mut deadline = self
+            .background_since?
+            .checked_add(Duration::from_secs(u64::from(minutes) * 60))?;
+        if let Some((policy, retry)) = self.retry
+            && policy == minutes
+        {
+            deadline = deadline.max(retry);
+        }
+        Some(deadline.max(self.pause_until.unwrap_or(deadline)))
+    }
+
+    pub fn pause(&mut self, now: Instant, enabled: bool) {
+        self.pause_until = enabled.then(|| now + Duration::from_secs(30 * 60));
+    }
+
+    pub fn paused(&self, now: Instant) -> bool {
+        self.pause_until.is_some_and(|until| until > now)
+    }
+
+    pub fn reset_retry(&mut self) {
+        self.retry = None;
+    }
+
+    /// 先記下下一次允許探測的時間。熱邊和動畫引起的其他喚醒不能繞過它。
+    pub fn begin_check(&mut self, minutes: u16, now: Instant) -> bool {
+        if !self.due(minutes, now) {
+            return false;
+        }
+        self.retry = Some((minutes, now + SLEEP_RECHECK));
+        true
     }
 
     pub fn due(&self, minutes: u16, now: Instant) -> bool {
@@ -49,6 +80,38 @@ impl SleepTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_unready_views_do_not_retry_at_pointer_poll_frequency() {
+        let now = Instant::now();
+        let mut timer = SleepTimer::default();
+        timer.update(false, now);
+        let due = now + Duration::from_secs(300);
+        let attempts: Vec<_> = (0..1000)
+            .filter(|i| timer.begin_check(5, due + Duration::from_millis(i * 32)))
+            .collect();
+        assert_eq!(attempts, [0, 938]);
+        assert!(!timer.begin_check(5, due + Duration::from_secs(35)));
+        timer.reset_retry();
+        assert!(timer.begin_check(5, due + Duration::from_secs(35)));
+        timer.update(true, due + Duration::from_secs(36));
+        assert_eq!(timer.deadline(5), None);
+    }
+
+    #[test]
+    fn temporary_pause_survives_selection_but_does_not_change_the_policy() {
+        let start = Instant::now();
+        let mut timer = SleepTimer::default();
+        timer.pause(start, true);
+        timer.update(true, start);
+        timer.update(false, start);
+        assert!(timer.paused(start));
+        assert_eq!(timer.deadline(5), Some(start + Duration::from_secs(1800)));
+        assert_eq!(timer.deadline(0), None);
+        assert!(!timer.paused(start + Duration::from_secs(1800)));
+        timer.pause(start, false);
+        assert_eq!(timer.deadline(5), Some(start + Duration::from_secs(300)));
+    }
 
     #[test]
     fn hidden_selected_tab_only_counts_down_after_opt_in() {

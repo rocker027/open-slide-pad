@@ -62,6 +62,10 @@ impl Shortcut {
         Ok(())
     }
 
+    pub fn conflicts_with_zoom(&self) -> bool {
+        self.command && !self.control && !self.option && !self.shift && self.key == "Digit0"
+    }
+
     pub fn accelerator(&self) -> String {
         let mut parts = Vec::with_capacity(5);
         for (enabled, modifier) in [
@@ -126,6 +130,25 @@ impl<R: ShortcutRegistry> ShortcutBinding<R> {
 
     pub fn active(&self) -> Option<&Shortcut> {
         self.active.as_ref()
+    }
+
+    pub fn clear(
+        &mut self,
+        persist: impl FnOnce() -> Result<SaveOutcome>,
+    ) -> Result<ShortcutApplied> {
+        let save = persist()?;
+        let cleanup_warning = self.active.take().and_then(|previous| {
+            self.registry.unregister(&previous).err().map(|error| {
+                format!(
+                    "快捷鍵已更新，但舊快捷鍵 {} 解除失敗：{error:#}",
+                    previous.label()
+                )
+            })
+        });
+        Ok(ShortcutApplied {
+            save,
+            cleanup_warning,
+        })
     }
 
     pub fn apply(
@@ -347,6 +370,17 @@ mod tests {
             .unwrap();
         state.borrow_mut().events.clear();
         (binding, state)
+    }
+
+    #[test]
+    fn disabling_only_releases_the_shortcut_after_the_setting_is_durable() {
+        let (mut binding, state) = bound();
+        assert!(binding.clear(|| bail!("save error")).is_err());
+        assert_eq!(binding.active(), Some(&Shortcut::default()));
+        assert!(state.borrow().events.is_empty());
+        binding.clear(|| Ok(SaveOutcome::Durable)).unwrap();
+        assert_eq!(binding.active(), None);
+        assert_eq!(state.borrow().events, ["unregister:Space"]);
     }
 
     #[test]

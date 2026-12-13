@@ -118,9 +118,9 @@ impl Probe {
                 )?;
                 self.stage = Stage::PopupLink;
             }
-            Stage::PopupLink if app.settings.pads.len() == 2 => {
+            Stage::PopupLink if app.session.temporary.len() == 1 => {
                 self.check_popup_source(app)?;
-                let id = app.settings.active.context("smoke 網站不存在")?;
+                let id = app.current_id().context("smoke 網站不存在")?;
                 ensure!(
                     active_pad(app)?.address == "https://example.com/?sliderust-tab=link",
                     "新分頁連結未載入獨立頁面"
@@ -132,28 +132,32 @@ impl Probe {
                 )?;
                 self.stage = Stage::PopupScript;
             }
-            Stage::PopupScript if app.settings.pads.len() == 3 => {
+            Stage::PopupScript if app.session.temporary.len() == 2 => {
                 self.check_popup_source(app)?;
                 ensure!(
                     active_pad(app)?.address == "https://example.com/?sliderust-tab=script",
                     "window.open 未載入獨立頁面"
                 );
-                let active = app.settings.active.context("smoke 網站不存在")?;
+                let active = app.current_id().context("smoke 網站不存在")?;
+                ensure!(
+                    app.settings.pads.len() == 1 && app.settings.next_id == 2,
+                    "彈窗寫入常用網站"
+                );
                 let background = self.popup_link.unwrap();
                 close_popup(app, background, flow)?;
                 ensure!(
-                    app.settings.active == Some(active) && !app.pads.contains_key(&background),
+                    app.current_id() == Some(active) && !app.pads.contains_key(&background),
                     "關閉背景分頁改變目前分頁"
                 );
                 close_popup(app, active, flow)?;
                 let source = self.popup_source.as_ref().unwrap().0;
                 ensure!(
-                    app.settings.active == Some(source) && app.settings.pads.len() == 1,
+                    app.current_id() == Some(source) && app.settings.pads.len() == 1,
                     "關閉目前分頁未返回來源分頁"
                 );
-                app.handle(Event::Command(Command::UndoRemove), flow)?;
+                app.handle(Event::Command(Command::UndoRemove {}), flow)?;
                 ensure!(
-                    app.settings.active == Some(active) && app.pads.contains_key(&active),
+                    app.current_id() == Some(active) && app.pads.contains_key(&active),
                     "關閉分頁無法復原"
                 );
                 close_popup(app, active, flow)?;
@@ -225,7 +229,7 @@ impl Probe {
             }
             Stage::Hidden if !app.visible && app.animation.is_none() => {
                 ensure!(!app.chrome.ns_window().isVisible(), "⌘W 尚未收合原生視窗");
-                app.handle(Event::Command(Command::ShowSettings), flow)?;
+                app.handle(Event::Command(Command::ShowSettings {}), flow)?;
                 app.chrome
                     .evaluate_script("document.getElementById('settings-tab-shortcuts').click()")?;
                 self.stage = Stage::ShortcutForm;
@@ -378,15 +382,15 @@ impl Probe {
                 if let Some(passed) = self.load_failure_result.take() {
                     ensure!(passed, "載入失敗時未顯示錯誤畫面與原本要求的網址");
                     // 錯誤畫面上沒有載入可停、首次載入失敗也沒有頁面可回：兩個命令都不可改變狀態。
-                    app.handle(Event::Command(Command::Stop), flow)?;
-                    app.handle(Event::Command(Command::DismissFailure), flow)?;
+                    app.handle(Event::Command(Command::Stop {}), flow)?;
+                    app.handle(Event::Command(Command::DismissFailure {}), flow)?;
                     let pad = active_pad(app)?;
                     ensure!(
                         pad.pending.as_deref() == Some(UNREACHABLE)
                             && pad.load.failure() == Some(LoadFailure::Unreachable),
                         "錯誤畫面上的停止／返回改掉了重試要用的網址或失敗狀態"
                     );
-                    app.handle(Event::Command(Command::Reload), flow)?;
+                    app.handle(Event::Command(Command::Reload {}), flow)?;
                     ensure!(
                         active_pad(app)?.load.is_loading(),
                         "失敗畫面上的重試未重新開始載入"
@@ -414,7 +418,7 @@ impl Probe {
             }
             Stage::LoadDismiss if load_failed(app)? => {
                 // 先重試一次再回去：重試失敗不可讓原頁面離得更遠。
-                app.handle(Event::Command(Command::Reload), flow)?;
+                app.handle(Event::Command(Command::Reload {}), flow)?;
                 self.stage = Stage::LoadDismissRetried;
             }
             Stage::LoadDismissRetried if load_failed(app)? => {
@@ -422,7 +426,7 @@ impl Probe {
                     browser::has_previous_page(&active_pad(app)?.view),
                     "網址列導覽失敗後歷史中找不到原頁面"
                 );
-                app.handle(Event::Command(Command::DismissFailure), flow)?;
+                app.handle(Event::Command(Command::DismissFailure {}), flow)?;
                 self.stage = Stage::LoadDismissed;
             }
             Stage::LoadDismissed if active_pad(app)?.load.failure().is_none() => {
@@ -433,12 +437,16 @@ impl Probe {
                             .is_some_and(|url| url.starts_with("https://example.com/")),
                     "「回到原本的頁面」後未回到原頁面"
                 );
+                ensure!(
+                    app.store.load()?.pads[0].url != UNREACHABLE,
+                    "失敗的導覽改寫起始網址"
+                );
                 write_bookmark_fixture(app)?;
-                app.handle(Event::Command(Command::ShowImport), flow)?;
+                app.handle(Event::Command(Command::ShowImport {}), flow)?;
                 self.stage = Stage::ImportShown;
             }
-            Stage::ImportShown if app.overlay => {
-                // 候選只該有三個：127.0.0.1:1（此時兩個分頁都停在這個網址，視為已加入而停用）、iana、rfc-editor；
+            Stage::ImportShown if app.overlay && app.imports.ready() => {
+                // 候選只該有三個：127.0.0.1:1（已明確新增，視為已加入而停用）、iana、rfc-editor；
                 // javascript: 與重複的都不該出現。
                 inspect(
                     app,
@@ -450,7 +458,7 @@ impl Probe {
             Stage::ImportShownResult => {
                 if let Some(passed) = self.import_result {
                     ensure!(passed, "匯入畫面的候選清單與 fixture 不符");
-                    ensure!(app.import_candidates.len() == 3, "Rust 端候選數量不符");
+                    ensure!(app.imports.candidates.len() == 3, "Rust 端候選數量不符");
                     // 走真正的核取方塊與表單提交，驗證控制面板送回索引的契約。
                     app.chrome.evaluate_script("(() => { const box = document.querySelectorAll('#import-list input')[1]; box.checked = true; box.dispatchEvent(new Event('change')); document.getElementById('import-form').requestSubmit(); })()")?;
                     self.stage = Stage::Imported;
@@ -466,7 +474,7 @@ impl Probe {
                     "匯入的網站未寫入設定檔"
                 );
                 ensure!(
-                    app.home && !app.overlay && app.import_candidates.is_empty(),
+                    app.home && !app.overlay && app.imports.candidates.is_empty(),
                     "匯入後應回到首頁並清空候選"
                 );
                 eprintln!(
@@ -487,7 +495,19 @@ impl Probe {
             "新分頁開啟改變來源頁面"
         );
         ensure!(
-            app.pads.len() == app.settings.pads.len(),
+            app.pads.len() == app.settings.pads.len() + app.session.temporary.len()
+                && app
+                    .session
+                    .temporary
+                    .iter()
+                    .all(|tab| app.pads.contains_key(&tab.id))
+                && app
+                    .pads
+                    .values()
+                    .map(|pad| pad.view_id())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    == app.pads.len(),
             "分頁未建立獨立 WebView"
         );
         Ok(())
@@ -609,6 +629,7 @@ fn verify_select_policy(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
     let permissions = fs::metadata(&root)?.permissions();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o500))?;
     let switched = app.handle(Event::Command(Command::Select { id: first }), flow);
+    app.flush_selection();
     fs::set_permissions(&root, permissions)?;
     ensure!(switched.is_ok(), "保存失敗不應阻止切換網站");
     ensure!(
@@ -619,7 +640,7 @@ fn verify_select_policy(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
         app.store.load()?.active == Some(second),
         "保存失敗卻改動了磁碟設定"
     );
-    app.handle(Event::Command(Command::Pin), flow)?;
+    app.handle(Event::Command(Command::Pin {}), flow)?;
     ensure!(
         app.store.load()? == app.settings,
         "後續保存未寫入目前選取的網站"
@@ -716,7 +737,7 @@ fn verify_resize(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
             && app.store.load()? == saved,
         "保存失敗未恢復原尺寸與設定"
     );
-    app.handle(Event::Command(Command::FullHeight), flow)?;
+    app.handle(Event::Command(Command::FullHeight {}), flow)?;
     app.window_resized()?;
     ensure!(
         app.settings.height.is_none() && app.resize_origin.is_none(),
@@ -761,7 +782,7 @@ fn verify_shortcut_update(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
     ensure!(app.visible == visible, "已解除的快捷鍵事件仍切換面板");
     app.handle(Event::Shortcut(next_id), flow)?;
     ensure!(app.visible != visible, "目前快捷鍵事件未切換面板");
-    app.handle(Event::Command(Command::ShowSettings), flow)?;
+    app.handle(Event::Command(Command::ShowSettings {}), flow)?;
     Ok(())
 }
 
@@ -797,8 +818,7 @@ fn write_bookmark_fixture(app: &App) -> Result<()> {
 }
 
 fn active_pad(app: &App) -> Result<&super::BrowserPad> {
-    app.settings
-        .active
+    app.current_id()
         .and_then(|id| app.pads.get(&id))
         .context("smoke 網站不存在")
 }
@@ -817,8 +837,7 @@ fn load_failed(app: &App) -> Result<bool> {
 }
 
 fn active_view(app: &App) -> Result<&WebView> {
-    app.settings
-        .active
+    app.current_id()
         .and_then(|id| app.pads.get(&id))
         .map(|pad| &pad.view)
         .context("smoke 網站不存在")
@@ -832,7 +851,7 @@ fn has_focus(view: &WebView) -> bool {
     })
 }
 
-fn inspect(app: &App, name: &'static str, script: &str) -> Result<()> {
+pub(super) fn inspect(app: &App, name: &'static str, script: &str) -> Result<()> {
     let proxy = app.proxy.clone();
     app.chrome
         .evaluate_script_with_callback(script, move |value| {
@@ -841,11 +860,15 @@ fn inspect(app: &App, name: &'static str, script: &str) -> Result<()> {
     Ok(())
 }
 
-fn shortcut(key: &str, key_code: u16) -> Result<()> {
+pub(super) fn shortcut(key: &str, key_code: u16) -> Result<()> {
+    menu_key(key, key_code, NSEventModifierFlags::Command)
+}
+
+pub(super) fn menu_key(key: &str, key_code: u16, flags: NSEventModifierFlags) -> Result<()> {
     let mtm = MainThreadMarker::new().context("必須位於主執行緒")?;
     let characters = NSString::from_str(key);
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        NSEventType::KeyDown, NSPoint::new(0.0, 0.0), NSEventModifierFlags::Command,
+        NSEventType::KeyDown, NSPoint::new(0.0, 0.0), flags,
         0.0, 0, None, &characters, &characters, false, key_code,
     ).context("無法建立原生選單測試事件")?;
     let menu = NSApplication::sharedApplication(mtm)

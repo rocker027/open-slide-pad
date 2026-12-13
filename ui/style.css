@@ -437,3 +437,41 @@ button:active:not(:disabled) { filter: brightness(.96); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* 臨時分頁與常用捷徑共用捲動區，以虛線和標籤區別。 */
+.pad.temporary:not(.active) { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+.temporary-caption { padding-top: 5px; width: 30px; text-align: center; color: var(--muted); border-top: 1px solid var(--line); line-height: 14px; font-size: 11px; }
+.temporary-caption:first-child { padding-top: 0; border-top: none; }
+#temporary-group { margin-top: 16px; border-top: 1px solid var(--line); }
+#temporary-title { font-size: 14px; font-weight: 600; margin: 14px 0 5px; }
+.temporary-row, .tab-link { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tab-link { flex: 1; padding: 7px; text-align: left; }
+.tab-link:hover { background: var(--hover); }
+.temporary-mark { width: 26px; flex-shrink: 0; font-size: 17px; color: var(--muted); text-align: center; }
+#keep-tab { white-space: nowrap; flex-shrink: 0; }
+
+.site-preferences { margin-top: 14px; }
+.shortcut-editor + .shortcut-editor { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 20px; }
+.overlay[data-mode=switcher] { display: flex; flex-direction: column; }
+.switch-help { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 0; color: var(--muted); }
+.switch-help .text-button { margin: 0; }
+.switch-list { min-height: 0; overflow-y: auto; }
+.switch-option { width: 100%; min-height: 48px; padding: 8px 10px; display: flex; align-items: center; gap: 8px; text-align: left; }
+.switch-option[aria-selected=true] { background: var(--accent-soft); color: var(--accent); }
+.switch-badge, .switch-option kbd { font-size: 11px; white-space: nowrap; color: var(--muted); }
+.selection-preview {
+  margin: 16px 0; background: var(--inset); color: var(--text); padding: 12px; border-radius: var(--radius);
+  max-height: min(180px, 35vh); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6;
+}
+.lookup-host { display: block; margin-top: 12px; color: var(--accent); font-size: 14px; overflow-wrap: anywhere; }
+#lookup-service, #site-sleep { max-width: 100%; color: var(--text); padding: 4px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
+.overlay[data-mode=services] .setting-row { overflow-wrap: anywhere; }
+@media (max-height: 445px) {
+  .overlay[data-mode=lookup] { padding-bottom: 6px; }
+  .overlay[data-mode=lookup] .overlay-header { margin-bottom: 6px; }
+  .selection-preview { margin: 6px 0; padding: 5px 8px; max-height: clamp(42px, 100vh - 282px, 112px); line-height: 1.35; }
+  .overlay[data-mode=lookup] .field { margin: 6px 0 3px; font-size: 12px; }
+  .lookup-host { margin-top: 5px; font-size: 13px; }
+  .overlay[data-mode=lookup] .hint { margin: 5px 0; line-height: 1.35; }
+  .overlay[data-mode=lookup] .form-actions { margin-top: 6px; }
+}

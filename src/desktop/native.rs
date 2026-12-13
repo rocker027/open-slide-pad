@@ -1,7 +1,7 @@
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSEvent, NSScreen, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use sliderust::{model::Side, panel::Frame};
+use sliderust::panel::Frame;
 use tao::{platform::macos::WindowExtMacOS, window::Window};
 
 pub fn mouse() -> (f64, f64) {
@@ -31,13 +31,6 @@ pub fn screens() -> Vec<(Frame, Frame)> {
         .iter()
         .map(|screen| (frame(screen.frame()), frame(screen.visibleFrame())))
         .collect()
-}
-/// 游標輪詢只需要完整螢幕邊界，不建立版面配置用的螢幕清單。
-pub fn at_screen_edge(point: (f64, f64), side: Side) -> bool {
-    let mtm = MainThreadMarker::new().expect("AppKit 必須在主執行緒");
-    NSScreen::screens(mtm)
-        .iter()
-        .any(|screen| frame(screen.frame()).at_edge(point, side))
 }
 fn window(window: &Window) -> &NSWindow {
     // Tao 擁有此 NSWindow；借用期間 Window 尚在且所有操作都在主執行緒。
@@ -123,5 +116,77 @@ pub fn alert(message: &str) {
         alert.setInformativeText(&NSString::from_str(&language.text(message)));
         alert.addButtonWithTitle(&NSString::from_str(&language.text("好")));
         alert.runModal();
+    }
+}
+
+pub fn copy_link(address: &str) -> anyhow::Result<()> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::NSString;
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: AppKit 提供的文字類型常數在所有支援的 macOS 上均存在。
+    let written = board.setString_forType(&NSString::from_str(address), unsafe {
+        NSPasteboardTypeString
+    });
+    anyhow::ensure!(written, "無法複製連結");
+    Ok(())
+}
+
+pub fn confirm_start(language: sliderust::i18n::Language, address: &str) -> bool {
+    use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn};
+    use objc2_foundation::NSString;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(
+        &language.text("要將目前連結設為起始網址嗎？"),
+    ));
+    alert.setInformativeText(&NSString::from_str(address));
+    for title in ["取消", "設為起始頁"] {
+        alert.addButtonWithTitle(&NSString::from_str(&language.text(title)));
+    }
+    alert.runModal() == NSAlertSecondButtonReturn
+}
+
+pub enum QuitChoice {
+    Cancel,
+    Keep,
+    Discard,
+}
+
+pub fn confirm_quit(language: sliderust::i18n::Language, urls: Option<&[String]>) -> QuitChoice {
+    use objc2_app_kit::{
+        NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSApplication,
+    };
+    use objc2_foundation::NSString;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return QuitChoice::Cancel;
+    };
+    bring_to_front(&NSApplication::sharedApplication(mtm));
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(
+        &language.text("結束會關閉所有臨時分頁"),
+    ));
+    let mut detail = language.text("未送出的內容不會保留。");
+    if let Some(urls) = urls {
+        detail.push_str(&format!("\n\n{}", urls.join("\n")));
+    } else {
+        detail.push_str(&language.text("請先確認分頁已載入，且常用網站還有空間。"));
+    }
+    alert.setInformativeText(&NSString::from_str(&detail));
+    for title in ["取消", "直接結束"] {
+        alert.addButtonWithTitle(&NSString::from_str(&language.text(title)));
+    }
+    if urls.is_some() {
+        alert.addButtonWithTitle(&NSString::from_str(&language.text("保留全部連結並結束")));
+    }
+    let choice = alert.runModal();
+    if choice == NSAlertSecondButtonReturn {
+        QuitChoice::Discard
+    } else if urls.is_some() && choice == NSAlertThirdButtonReturn {
+        QuitChoice::Keep
+    } else {
+        QuitChoice::Cancel
     }
 }

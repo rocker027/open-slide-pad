@@ -1,8 +1,12 @@
 pub mod bookmarks;
+pub mod edge;
 pub mod i18n;
 pub mod load;
+pub mod lookup;
 pub mod model;
 pub mod panel;
+pub mod preferences;
+pub mod session;
 pub mod shortcut;
 pub mod sleep;
 pub mod storage;

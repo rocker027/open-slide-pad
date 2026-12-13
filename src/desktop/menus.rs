@@ -1,5 +1,5 @@
-use super::{Event, chrome::Command, status_icon};
-use anyhow::Result;
+use super::{Event, chrome::Command, site::Zoom, status_icon, tabs::TabAction};
+use anyhow::{Context, Result};
 use sliderust::i18n::Language;
 use tao::{event_loop::EventLoopProxy, platform::macos::WindowExtMacOS, window::Window};
 use tray_icon::{
@@ -10,17 +10,77 @@ use tray_icon::{
     },
 };
 
-pub fn show_pad_menu(window: &Window, id: u64, language: Language) -> Result<()> {
-    let close = MenuItem::with_id(
+const TAB_ACTIONS: &[(&str, &str, TabAction)] = &[
+    ("start", "回到起始頁", TabAction::Start),
+    ("set_start", "設為起始頁", TabAction::SetStart),
+    ("keep", "保留為常用網站", TabAction::Keep),
+    ("copy_link", "複製目前連結", TabAction::Copy),
+    ("open_link", "在預設瀏覽器開啟", TabAction::External),
+    ("edit", "網站設定⋯", TabAction::Edit),
+    ("pause_sleep", "暫停休眠 30 分鐘", TabAction::PauseSleep),
+];
+
+pub struct TabMenu {
+    pub temporary: bool,
+    pub ready: bool,
+    pub capacity: bool,
+    pub paused: Option<bool>,
+}
+
+pub fn show_pad_menu(window: &Window, id: u64, language: Language, state: TabMenu) -> Result<()> {
+    let TabMenu {
+        temporary,
+        ready,
+        capacity,
+        paused,
+    } = state;
+    let menu = Menu::new();
+    for &(key, name, action) in TAB_ACTIONS {
+        let available = match action {
+            TabAction::Start | TabAction::Edit => !temporary,
+            TabAction::PauseSleep => paused.is_some(),
+            TabAction::SetStart => !temporary && ready,
+            TabAction::Keep => temporary && ready && capacity,
+            _ => ready,
+        };
+        if available {
+            let name = if action == TabAction::PauseSleep && paused == Some(true) {
+                "恢復分頁休眠"
+            } else {
+                name
+            };
+            menu.append(&MenuItem::with_id(
+                format!("{key}_pad_{id}"),
+                language.text(name),
+                true,
+                None,
+            ))?;
+        }
+    }
+    if !menu.items().is_empty() {
+        menu.append(&PredefinedMenuItem::separator())?;
+    }
+    let title = if temporary {
+        "關閉分頁"
+    } else {
+        "從側欄移除"
+    };
+    menu.append(&MenuItem::with_id(
         format!("close_pad_{id}"),
-        language.text("關閉分頁"),
+        language.text(title),
         true,
         None,
-    );
-    let menu = Menu::with_items(&[&close])?;
-    // 主线程持有窗口与菜单，原生菜单会在鼠标位置显示并同步完成追踪。
+    ))?;
+    // SAFETY: 視窗在主執行緒同步顯示選單，直到追蹤結束都保持存活。
     unsafe { menu.show_context_menu_for_nsview(window.ns_view(), None) };
     Ok(())
+}
+
+fn pad_command(key: &str) -> Option<Command> {
+    let (prefix, number) = key.rsplit_once("_pad_")?;
+    let id = number.parse().ok()?;
+    let &(_, _, operation) = TAB_ACTIONS.iter().find(|(key, _, _)| *key == prefix)?;
+    Some(Command::TabAction { id, operation })
 }
 
 pub fn close_pad_command(menu_id: &str) -> Option<Command> {
@@ -61,6 +121,59 @@ impl Labels {
         item
     }
 
+    /// AppKit 以按住 Shift 後產生的字元比對選單。muda 的 Code 只能表達未按 Shift 的字元。
+    pub fn switch_key(&self, key: &sliderust::shortcut::Shortcut, legacy_zoom: bool) -> Result<()> {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSApplication, NSEventModifierFlags as Flags};
+        use objc2_foundation::NSString;
+        let mtm = MainThreadMarker::new().context("原生選單不存在")?;
+        let menu = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .context("原生選單不存在")?;
+        for (item, _) in &self.items {
+            let (equivalent, shift) = match item.id().0.as_str() {
+                "switcher" => (if key.key == "KeyJ" { "J" } else { "K" }, true),
+                "previous" => ("{", true),
+                "zoom_plus" => ("+", true),
+                "zoom_reset" => (if legacy_zoom { "" } else { "0" }, false),
+                _ => continue,
+            };
+            let title = NSString::from_str(&item.text());
+            let native = menu
+                .itemArray()
+                .iter()
+                .filter_map(|parent| parent.submenu())
+                .find_map(|group| group.itemWithTitle(&title))
+                .context("原生選單不存在")?;
+            native.setKeyEquivalent(&NSString::from_str(equivalent));
+            native.setKeyEquivalentModifierMask(if shift {
+                Flags::Command | Flags::Shift
+            } else {
+                Flags::Command
+            });
+        }
+        Ok(())
+    }
+
+    pub fn set_focus(
+        &self,
+        language: Language,
+        hot_edge: bool,
+        pinned: bool,
+        focus: &sliderust::edge::FocusMode,
+    ) {
+        for (id, source) in super::focus::focus_labels(focus, hot_edge) {
+            if let Some((item, _)) = self.items.iter().find(|(item, _)| item.id().0 == id) {
+                item.set_text(language.text(source));
+                item.set_enabled(match id {
+                    "pin_once" => !pinned,
+                    "pause_edge" => focus.paused_until.is_some() || (hot_edge && !focus.presenting),
+                    _ => true,
+                });
+            }
+        }
+    }
+
     pub fn set_language(&self, language: Language) {
         // 只更新標題，保留原生選單物件、快捷鍵與事件處理器。
         for (item, source) in &self.items {
@@ -80,7 +193,19 @@ pub fn build(proxy: EventLoopProxy<Event>, language: Language) -> Result<(TrayIc
     let shortcut = |key| Some(Accelerator::new(Some(Modifiers::SUPER), key));
     let toggle = labels.item("toggle", "顯示／收合 Open Slide Pad", None);
     let quit = labels.item("quit", "結束 Open Slide Pad", None);
-    let tray_menu = Menu::with_items(&[&toggle, &PredefinedMenuItem::separator(), &quit])?;
+    let tray_menu = Menu::with_items(&[
+        &toggle,
+        &labels.item("tray_switcher", "快速切換⋯", None),
+        &PredefinedMenuItem::separator(),
+    ])?;
+    for (id, source) in super::focus::focus_labels(&Default::default(), true) {
+        tray_menu.append(&labels.item(id, source, None))?;
+    }
+    tray_menu.append_items(&[
+        &PredefinedMenuItem::separator(),
+        &labels.item("tray_settings", "設定⋯", None),
+        &quit,
+    ])?;
     // 左鍵直接顯示／收合，右鍵才開選單；最常做的動作不必先經過選單。
     let tray = TrayIconBuilder::new()
         .with_icon(Icon::from_rgba(
@@ -115,10 +240,7 @@ pub fn build(proxy: EventLoopProxy<Event>, language: Language) -> Result<(TrayIc
         ),
         &labels.item("settings", "設定⋯", shortcut(Code::Comma)),
         &PredefinedMenuItem::separator(),
-        &labels.predefined(
-            PredefinedMenuItem::quit(Some("結束 Open Slide Pad")),
-            "結束 Open Slide Pad",
-        ),
+        &labels.item("app_quit", "結束 Open Slide Pad", shortcut(Code::KeyQ)),
     ])?;
 
     let file = labels.submenu("檔案");
@@ -146,9 +268,33 @@ pub fn build(proxy: EventLoopProxy<Event>, language: Language) -> Result<(TrayIc
         &labels.item("forward", "下一頁", shortcut(Code::BracketRight)),
         &labels.item("reload", "重新載入", shortcut(Code::KeyR)),
         &labels.item("stop", "停止載入", shortcut(Code::Period)),
+        &PredefinedMenuItem::separator(),
+        &labels.item("zoom_in", "放大網頁", shortcut(Code::Equal)),
+        &labels.item(
+            "zoom_plus",
+            "放大網頁（加號）",
+            Some(Accelerator::new(
+                Some(Modifiers::SUPER | Modifiers::SHIFT),
+                Code::Equal,
+            )),
+        ),
+        &labels.item("zoom_out", "縮小網頁", shortcut(Code::Minus)),
+        &labels.item("zoom_reset", "原始大小", shortcut(Code::Digit0)),
     ])?;
 
     let sites = labels.submenu("網站");
+    sites.append_items(&[
+        &labels.item("switcher", "快速切換⋯", None),
+        &labels.item(
+            "previous",
+            "切回上一個分頁",
+            Some(Accelerator::new(
+                Some(Modifiers::SUPER | Modifiers::SHIFT),
+                Code::BracketLeft,
+            )),
+        ),
+        &PredefinedMenuItem::separator(),
+    ])?;
     for (index, key) in [
         Code::Digit1,
         Code::Digit2,
@@ -177,21 +323,39 @@ pub fn build(proxy: EventLoopProxy<Event>, language: Language) -> Result<(TrayIc
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let message = match event.id.0.as_str() {
             "toggle" => Some(Event::Toggle),
-            "quit" => Some(Event::Quit),
-            "new_pad" => Some(Event::Command(Command::NewPad)),
-            "hide" => Some(Event::Command(Command::Hide)),
-            "settings" => Some(Event::Command(Command::ShowSettings)),
-            "focus_address" => Some(Event::Command(Command::FocusAddress)),
-            "back" => Some(Event::Command(Command::Back)),
-            "forward" => Some(Event::Command(Command::Forward)),
-            "reload" => Some(Event::Command(Command::Reload)),
-            "stop" => Some(Event::Command(Command::Stop)),
-            id => close_pad_command(id).map(Event::Command).or_else(|| {
-                id.strip_prefix("select_pad_")
-                    .and_then(|index| index.parse::<usize>().ok())
-                    .filter(|index| *index < 9)
-                    .map(|index| Event::Command(Command::SelectIndex { index }))
-            }),
+            "quit" | "app_quit" => Some(Event::Quit),
+            "new_pad" => Some(Event::Command(Command::NewPad {})),
+            "tray_switcher" | "switcher" => Some(Event::Command(Command::Switcher {})),
+            "previous" => Some(Event::Command(Command::Previous {})),
+            "hide" => Some(Event::Command(Command::Hide {})),
+            "settings" | "tray_settings" => Some(Event::Command(Command::ShowSettings {})),
+            "pause_edge" => Some(Event::Command(Command::PauseEdge {})),
+            "pin_once" => Some(Event::Command(Command::PinOnce {})),
+            "hot_edge" => Some(Event::Command(Command::HotEdge {})),
+            "presentation" => Some(Event::Command(Command::Presentation {})),
+            "focus_address" => Some(Event::Command(Command::FocusAddress {})),
+            "back" => Some(Event::Command(Command::Back {})),
+            "forward" => Some(Event::Command(Command::Forward {})),
+            "reload" => Some(Event::Command(Command::Reload {})),
+            "stop" => Some(Event::Command(Command::Stop {})),
+            "zoom_in" | "zoom_plus" => Some(Event::Command(Command::Zoom {
+                operation: Zoom::In,
+            })),
+            "zoom_out" => Some(Event::Command(Command::Zoom {
+                operation: Zoom::Out,
+            })),
+            "zoom_reset" => Some(Event::Command(Command::Zoom {
+                operation: Zoom::Reset,
+            })),
+            id => close_pad_command(id)
+                .or_else(|| pad_command(id))
+                .map(Event::Command)
+                .or_else(|| {
+                    id.strip_prefix("select_pad_")
+                        .and_then(|index| index.parse::<usize>().ok())
+                        .filter(|index| *index < 9)
+                        .map(|index| Event::Command(Command::SelectIndex { index }))
+                }),
         };
         if let Some(message) = message {
             let _ = proxy.send_event(message);
@@ -203,6 +367,23 @@ pub fn build(proxy: EventLoopProxy<Event>, language: Language) -> Result<(TrayIc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_actions_can_target_a_tab() {
+        for &(prefix, _, expected) in TAB_ACTIONS {
+            assert!(
+                matches!(pad_command(&format!("{prefix}_pad_45")), Some(Command::TabAction{id:45, operation}) if operation == expected)
+            );
+        }
+        for key in [
+            "evil_pad_1",
+            "keep_pad_-1",
+            "set_start_pad_2_bad",
+            "copy_link_pad_",
+        ] {
+            assert!(pad_command(key).is_none());
+        }
+    }
 
     #[test]
     fn close_menu_targets_the_clicked_pad_without_using_the_active_pad() {

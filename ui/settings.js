@@ -45,8 +45,8 @@ function padRow(pad, index, total) {
   down.disabled = index === total - 1;
   up.setAttribute('aria-label', t('將 {name} 向上移', {name:pad.title}));
   down.setAttribute('aria-label', t('將 {name} 向下移', {name:pad.title}));
-  const rename = button(t('重新命名'), () => editPad(pad), 'mini-button');
-  rename.setAttribute('aria-label', t('重新命名 {name}', {name:pad.title}));
+  const rename = button(t('編輯'), () => editPad(pad), 'mini-button');
+  rename.setAttribute('aria-label', t('編輯 {name} 的名稱與設定', {name:pad.title}));
   const remove = button(t('移除'), () => send('remove', {id:pad.id}), 'mini-button danger');
   [[up, 'up'], [down, 'down'], [rename, 'rename'], [remove, 'remove']].forEach(([control, name]) => { control.id = `site-${pad.id}-${name}`; });
   remove.setAttribute('aria-label', t('移除 {name}', {name:pad.title}));
@@ -54,6 +54,48 @@ function padRow(pad, index, total) {
   entry.append(info, actions);
   return entry;
 }
+function siteOptions(pad, form) {
+  const preferences = snapshot.settings.site_preferences?.[pad.id] || {};
+  const section = text('div', '', 'preferences-list site-preferences');
+  const zoom = document.createElement('input');
+  Object.assign(zoom,{id:'site-zoom',type:'range',min:'50',max:'200',step:'1',value:String(preferences.zoom || 100)});
+  const zoomLabel = text('label', t('網頁縮放'), 'field width-label');
+  zoomLabel.htmlFor = zoom.id;
+  const value = text('output', zoom.value + '%');
+  value.htmlFor = zoom.id;
+  zoom.oninput = () => { value.textContent = zoom.value + '%'; };
+  zoomLabel.append(value);
+  const zoomRow = text('div','','width-setting');
+  zoomRow.append(zoomLabel,zoom);
+  let remember = preferences.width != null;
+  const width = Math.max(360, Math.min(960, Math.round(preferences.width || snapshot.panel_width || snapshot.settings.width)));
+  const rememberWidth = toggle(t('記住此站寬度'), remember, 'site-width');
+  rememberWidth.onclick = () => {
+    remember = !remember;
+    rememberWidth.setAttribute('aria-checked',String(remember));
+  };
+  const sleep = document.createElement('select');
+  sleep.id = 'site-sleep';
+  sleep.setAttribute('aria-label', t('此站休眠時間'));
+  for (const delay of ['',0,5,15,30,60,120]) {
+    const label = delay === '' ? t('依一般設定') : delay === 0 ? t('永不休眠') : t('{minutes} 分鐘',{minutes:delay});
+    const option = text('option',label);
+    option.value = String(delay);
+    sleep.append(option);
+  }
+  sleep.value = String(preferences.sleep ?? '');
+  section.append(zoomRow, row(t('記住此站寬度'), t('使用 {width} pt。開啟後拖曳可調整，不影響其他網站。',{width}), rememberWidth),
+    row(t('此站休眠時間'), snapshot.settings.sleep_after_minutes === 0 ? t('一般設定已停用休眠，此偏好會先保留。') : '', sleep));
+  form.append(section);
+  return () => {
+    const result = {};
+    if (Number(zoom.value) !== 100) result.zoom = Number(zoom.value);
+    if (remember) result.width = width;
+    if (sleep.value !== '') result.sleep = Number(sleep.value);
+    return result;
+  };
+}
+
 const SHORTCUT_MODIFIERS = [['control','⌃'],['option','⌥'],['shift','⇧'],['command','⌘']];
 function shortcutKeys() {
   return [['Space', t('空白鍵 Space')],
@@ -65,9 +107,9 @@ function fillShortcutDraft(shortcut) {
   SHORTCUT_MODIFIERS.forEach(([name]) => { $(`shortcut-${name}`).checked = shortcut[name]; });
   $('shortcut-key').value = shortcut.key;
 }
-function shortcutRecorder(keys) {
+function shortcutRecorder(keys, onRecord = fillShortcutDraft) {
   const recorder = document.createElement('input');
-  Object.assign(recorder, {id:'shortcut-recorder', className:'recorder', readOnly:true, placeholder:t('點這裡，再按下新的組合鍵')});
+  Object.assign(recorder, {id:onRecord === fillShortcutDraft ? 'shortcut-recorder' : 'switch-recorder', className:'recorder', readOnly:true, placeholder:t('點這裡，再按下新的組合鍵')});
   recorder.setAttribute('aria-label', t('錄製快捷鍵'));
   recorder.onkeydown = event => {
     if (event.key === 'Tab') return;
@@ -78,7 +120,7 @@ function shortcutRecorder(keys) {
     const key = keys.find(([value]) => value === event.code);
     if (!key || !(event.metaKey || event.altKey || event.ctrlKey)) return;
     const shortcut = {control:event.ctrlKey, option:event.altKey, shift:event.shiftKey, command:event.metaKey, key:event.code};
-    fillShortcutDraft(shortcut);
+    onRecord(shortcut);
     recorder.value = SHORTCUT_MODIFIERS.filter(([name]) => shortcut[name]).map(([, symbol]) => symbol).join('') + key[1];
   };
   return recorder;
@@ -143,11 +185,14 @@ function preferencesChanged(previous, state) {
   if (!previous) return true;
   const before = previous.settings;
   const next = state.settings;
-  return previous.shortcut_error !== state.shortcut_error || previous.shortcut_active !== state.shortcut_active
+  return previous.login_status !== state.login_status || previous.switch_label !== state.switch_label || previous.switch_error !== state.switch_error
+    || previous.switch_local !== state.switch_local || previous.shortcut_error !== state.shortcut_error || previous.shortcut_active !== state.shortcut_active
     || previous.shortcut_label !== state.shortcut_label || previous.undo_title !== state.undo_title
     || before.side !== next.side || before.width !== next.width || before.height !== next.height
-    || before.hot_edge !== next.hot_edge || before.pinned !== next.pinned
+    || before.hot_edge !== next.hot_edge || before.pinned !== next.pinned || previous.pin_once !== state.pin_once
     || before.sleep_when_hidden !== next.sleep_when_hidden || before.sleep_after_minutes !== next.sleep_after_minutes
+    || JSON.stringify(before.lookup_services) !== JSON.stringify(next.lookup_services)
+    || JSON.stringify(before.site_preferences) !== JSON.stringify(next.site_preferences)
     || JSON.stringify(before.toggle_shortcut) !== JSON.stringify(next.toggle_shortcut);
 }
 function captureSettingsView() {
@@ -259,6 +304,24 @@ function ensureSettingsContent(section) {
   if (section === 'sites') renderManagedSites(panel, snapshot.settings);
   if (section === 'shortcuts') renderShortcuts(panel);
 }
+function addLoginPreference(parent, status) {
+  const login = toggle(t('登入時啟動'), status === 'on', 'set_login');
+  login.disabled = !['on','off'].includes(status);
+  login.onclick = () => send('set_login',{enabled:status === 'off'});
+  const description = status === 'approval' ? t('需要在系統設定核准此登入項目。')
+    : status === 'not_found' ? t('系統找不到登入項目，請從「應用程式」啟動。')
+    : login.disabled ? t('請使用安裝在 Mac 上的正式 App。') : '';
+  parent.append(row(t('登入時啟動'),description,login));
+  if (status === 'approval') {
+    const actions = text('div','','form-actions');
+    const revoke = button(t('取消申請'), () => send('set_login',{enabled:false}));
+    revoke.id = 'login-revoke';
+    const open = button(t('開啟系統設定'), () => send('open_login_settings'));
+    open.id = 'login-settings';
+    actions.append(revoke,open);
+    parent.append(actions);
+  }
+}
 function renderGeneral(general, settings) {
   const languageSelect = document.createElement('select');
   languageSelect.id = 'language-select';
@@ -279,8 +342,9 @@ function renderGeneral(general, settings) {
   behavior.append(
     row(t('側欄位置'), '', sideControl(settings.side)),
     row(t('觸碰邊緣開啟'), t('游標停留片刻即可滑出'), toggle(t('觸碰邊緣開啟'), settings.hot_edge, 'hot_edge')),
-    row(t('固定顯示'), t('游標移開時仍保留側欄'), toggle(t('固定顯示'), settings.pinned, 'pin')),
+    row(t('固定顯示'), t('游標移開時仍保留側欄'), toggle(t('固定顯示'), Boolean(settings.pinned || snapshot.pin_once), 'pin')),
   );
+  addLoginPreference(behavior,snapshot.login_status);
   const languageRow = text('div', '', 'preferences-list');
   languageRow.append(row(t('介面語言'), '', languageSelect));
   general.append(text('h3', t('側欄'), 'section-title'), behavior, languageRow);
@@ -290,6 +354,9 @@ function renderGeneral(general, settings) {
   summary.id = 'more-settings-toggle';
   more.append(summary);
   general.append(more);
+  const services = button(t('管理服務'), manageServices);
+  services.id = 'manage-services';
+  general.append(row(t('選字查詢'),t('從 macOS「服務」選取，確認後才送出。'),services));
   const sleepSelect = document.createElement('select');
   sleepSelect.id = 'sleep-select';
   sleepSelect.setAttribute('aria-label', t('背景分頁休眠'));
@@ -364,10 +431,10 @@ function renderManagedSites(sites, settings) {
 }
 
 function renderShortcuts(shortcutsPanel) {
-  shortcutsPanel.append(shortcutEditor());
+  shortcutsPanel.append(shortcutEditor(),switchShortcutEditor());
   shortcutsPanel.append(text('h3', t('其他快捷鍵'), 'section-title'));
   const shortcuts = text('div', '', 'preferences-list shortcut-list');
-  [[t('選取網址'),'⌘ L'],[t('新增網站'),'⌘ T'],[t('重新整理'),'⌘ R'],[t('停止載入'),'⌘ .'],[t('上一頁／下一頁'),'⌘ [ / ⌘ ]'],[t('切換網站'),'⌘ 1–9'],[t('首頁篩選網站'),'/'],[t('收合側欄'),'⌘ W'],[t('開啟設定'),'⌘ ,']].forEach(([name, keys]) => {
+  [[t('快速切換'),snapshot.switch_local || '⇧⌘K'],[t('切回上一個分頁'),'⇧⌘ ['],[t('網頁縮放'),'⌘ + / − / 0'],[t('選取網址'),'⌘ L'],[t('新增網站'),'⌘ T'],[t('重新整理'),'⌘ R'],[t('停止載入'),'⌘ .'],[t('上一頁／下一頁'),'⌘ [ / ⌘ ]'],[t('切換網站'),'⌘ 1–9'],[t('首頁篩選網站'),'/'],[t('收合側欄'),'⌘ W'],[t('開啟設定'),'⌘ ,']].forEach(([name, keys]) => {
     const item = text('div', '', 'shortcut-row');
     item.append(text('span', name), text('kbd', keys));
     shortcuts.append(item);

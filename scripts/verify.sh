@@ -7,9 +7,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 node scripts/test-shortcut-ui.cjs
 if [[ "${1:-}" == "--smoke" ]]; then
-  # smoke 會改寫設定，必須使用獨立目錄。
-  SMOKE_DIR="$(mktemp -d)"
-  trap 'rm -rf "$SMOKE_DIR"' EXIT
-  cargo run --locked -- --smoke-test --data-dir "$SMOKE_DIR"
+  cargo build --locked -p sliderust
+  python3 scripts/test-native.py "${CARGO_TARGET_DIR:-target}/debug/sliderust"
 fi
 print "驗證通過"

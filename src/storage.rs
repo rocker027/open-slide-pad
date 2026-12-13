@@ -60,9 +60,13 @@ impl SettingsStore {
             bytes.len() as u64 <= MAX_SETTINGS_BYTES,
             "設定檔過大，原檔已保留"
         );
-        let settings: Settings =
+        let mut settings: Settings =
             serde_json::from_slice(&bytes).context("設定檔損毀，原檔已保留")?;
         settings.validate()?;
+        // 0.4.3 會保留未知的頂層設定，但可能已經移除對應的舊網站。
+        settings
+            .site_preferences
+            .retain(|id, _| settings.pads.iter().any(|pad| pad.id == *id));
         Ok(settings)
     }
 
@@ -92,8 +96,13 @@ impl SettingsStore {
         sync_directory: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<SaveOutcome> {
         settings.validate()?;
+        let bytes = serde_json::to_vec_pretty(settings)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_SETTINGS_BYTES,
+            "設定檔過大，原檔已保留"
+        );
         let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
-        file.write_all(&serde_json::to_vec_pretty(settings)?)?;
+        file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(self.root.join("settings.json"))
             .context("無法保存設定")?;

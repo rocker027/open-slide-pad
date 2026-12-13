@@ -18,6 +18,32 @@ pub const POLL_TICK: Duration = Duration::from_millis(32);
 pub const SLIDE_DURATION: Duration = Duration::from_millis(130);
 pub const SLIDE_DISTANCE: f64 = 28.0;
 
+/// 設定視窗位置會產生更多 AppKit 事件。同一畫格只更新一次，最後一格仍準時結束。
+pub struct Animation {
+    start: Instant,
+    opening: bool,
+    pub next_frame: Instant,
+}
+
+impl Animation {
+    pub fn new(opening: bool, start: Instant) -> Self {
+        Self {
+            start,
+            opening,
+            next_frame: start,
+        }
+    }
+
+    pub fn frame(&mut self, now: Instant) -> Option<(f64, bool)> {
+        if now < self.next_frame {
+            return None;
+        }
+        self.next_frame = (now + ANIMATION_TICK).min(self.start + SLIDE_DURATION);
+        let progress = now.duration_since(self.start).as_secs_f64() / SLIDE_DURATION.as_secs_f64();
+        Some((progress.min(1.), self.opening))
+    }
+}
+
 /// 滑出動畫在 `progress`（0 收合、1 完全開啟）時的水平位移與不透明度。
 /// 系統開啟「減少動態效果」時只淡入淡出、不位移。
 pub fn slide(progress: f64, side: Side, reduce_motion: bool) -> (f64, f64) {
@@ -87,6 +113,11 @@ pub struct EdgeTrigger {
     latched: bool,
 }
 impl EdgeTrigger {
+    pub fn deadline(&self) -> Option<Instant> {
+        self.since
+            .filter(|_| !self.latched)
+            .map(|start| start + EDGE_DWELL)
+    }
     pub fn reset_until_leave(&mut self) {
         self.since = None;
         self.latched = true;

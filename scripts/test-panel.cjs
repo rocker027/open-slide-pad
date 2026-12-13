@@ -50,13 +50,14 @@ module.exports = function testPanel({window, document, event, sent, populated, f
   console.log('PASS filter shortcut, composition, Enter, no match and local Escape');
 
   window.render(full);
-  assert.equal(get('address').readOnly, true);
-  assert.equal(get('address').hasAttribute('aria-keyshortcuts'), false);
-  assert.equal(filter.getAttribute('aria-keyshortcuts'), '/ Meta+L');
-  get('stage').scrollTop = 300;
+  assert.equal(get('address').readOnly, false, '常用網站已滿仍可臨時瀏覽');
+  assert.equal(get('address').getAttribute('aria-keyshortcuts'), 'Meta+L');
+  assert.equal(filter.getAttribute('aria-keyshortcuts'), '/');
   window.focusAddress();
-  assert.equal(document.activeElement, filter);
-  assert.equal(get('stage').scrollTop, 0);
+  assert.equal(document.activeElement, get('address'));
+  get('address').value = 'a temporary query';
+  get('address-form').onsubmit(event('submit'));
+  assert.deepEqual(sent.at(-1), {action:'navigate', address:'a temporary query'});
   window.render({...full, home:false, address:'https://example.org/'});
   assert.equal(get('address').readOnly, false);
   assert.equal(get('address').getAttribute('aria-keyshortcuts'), 'Meta+L');
@@ -123,7 +124,18 @@ module.exports = function testPanel({window, document, event, sent, populated, f
   const entries = Array.from({length:153}, (_,index) => ({
     title:`Bookmark ${index}`, url:`https://example.org/code-${index}/`, added:index === 60,
   }));
-  window.showImport({entries, remaining:2});
+  window.beginImport(40);
+  window.receiveImport({batch:40,offset:0,more:true,entries:entries.slice(0,120), remaining:2});
+  assert.deepEqual(sent.at(-1), {action:'import_page',batch:40,offset:120});
+  window.closeOverlay();
+  assert.deepEqual(sent.at(-1), {action:'cancel_import',batch:40});
+  window.beginImport(41);
+  window.receiveImport({batch:40,offset:120,more:false,entries:entries.slice(120), remaining:2});
+  window.receiveImport({batch:41,offset:120,more:false,entries:entries.slice(120), remaining:2});
+  assert.equal(get('import-list'), null);
+  window.receiveImport({batch:41,offset:0,more:true,entries:entries.slice(0,120), remaining:2});
+  window.receiveImport({batch:41,offset:120,more:false,entries:entries.slice(120), remaining:2});
+  console.log('PASS delayed, cancelled and out-of-order bookmark batches');
   const rows = () => get('import-list').children;
   const box = index => rows().map(row => row.firstChild).find(input => input.value === String(index));
   function select(index, checked = true) {
@@ -163,7 +175,7 @@ module.exports = function testPanel({window, document, event, sent, populated, f
   assert.equal(box(152).checked, true);
   assert.equal(get('import-hidden-count').hidden, true);
   get('import-form').dispatchEvent(event('submit'));
-  assert.deepEqual(sent.at(-1), {action:'import', indices:[9,152]});
+  assert.deepEqual(sent.at(-1), {action:'import',batch:41, indices:[9,152]});
   window.closeOverlay();
   assert.equal(get('import-list'), null);
   console.log('PASS batched bookmark rendering, global search, selection limit, order and disposal');
