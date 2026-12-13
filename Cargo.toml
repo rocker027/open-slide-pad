@@ -20,6 +20,7 @@ tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 tray-icon = { version = "0.21", default-features = false }
 global-hotkey = "0.7"
+block2 = "0.6.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSScreen", "NSWindow", "NSApplication"] }
 objc2-foundation = "0.3"

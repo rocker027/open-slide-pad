@@ -1017,3 +1017,4 @@ console.log('PASS active site reveal on selection and height changes without scr
 
 require('./test-workspace.cjs')({window:ctx.window, document, event, sent, populated, full});
 require('./test-panel.cjs')({window:ctx.window, document, event, sent, populated, full});
+require('./test-site-icons.cjs')({window:ctx.window, document, event, sent, populated});

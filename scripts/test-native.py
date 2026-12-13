@@ -12,7 +12,7 @@ CHECKS = {
         "WORKSPACE SMOKE ", "late_document", "stop_history_events", "stale_same_view", "zoom_native", "width_restore",
         "sleep_policy", "pause", "switch_menu", "switch_global", "preview_no_wake",
         "previous", "temporary", "keep_view", "undo_preferences", "focus_modes",
-        "service_pasteboard", "preview_cancel", "import_batches",
+        "service_pasteboard", "preview_cancel", "import_batches", "site_icons", "icon_fallback",
     ),
     "--sleep-smoke-test": (
         "SLEEP SMOKE ", "background_sleep", "native_webview_released",

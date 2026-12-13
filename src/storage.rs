@@ -25,6 +25,10 @@ pub enum SaveOutcome {
 }
 
 impl SettingsStore {
+    pub fn data_dir(&self) -> &Path {
+        &self.root
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         fs::create_dir_all(root).context("無法建立設定目錄")?;
         fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;

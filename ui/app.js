@@ -364,6 +364,44 @@ function showImport({batch, entries, fromSettings}, remaining) {
 function padInitial(pad) {
   return Array.from(pad.title.replace(/^www\./, '')).slice(0,2).join('').toUpperCase();
 }
+// 圖示只來自原生端。相同來源共用，小圖載入完成前保留原本的縮寫。
+const siteIcons = new Map();
+function iconOrigin(pad) {
+  try {
+    const url = new URL(pad.url);
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port) return url.origin;
+  } catch { /* 無效網址沿用縮寫 */ }
+  return null;
+}
+function showSiteIcon(node, pad) {
+  const png = siteIcons.get(iconOrigin(pad));
+  if (!node || !png) return;
+  const image = document.createElement('img');
+  image.alt = '';
+  image.draggable = false;
+  image.hidden = true;
+  image.onload = () => {
+    if (image.parentNode !== node) return;
+    node.replaceChildren(image);
+    node.classList.add('has-icon');
+    image.hidden = false;
+  };
+  image.onerror = () => image.remove();
+  node.querySelector('img[hidden]')?.remove();
+  node.append(image);
+  image.src = 'data:image/png;base64,' + png;
+}
+window.setSiteIcon = (origin, png) => {
+  if (!snapshot || typeof origin !== 'string' || typeof png !== 'string' || png.length > 32768
+      || !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png)) return;
+  const matches = allTabs(snapshot).filter(pad => iconOrigin(pad) === origin);
+  if (!matches.length || siteIcons.get(origin) === png) return;
+  siteIcons.set(origin, png);
+  for (const pad of matches) {
+    showSiteIcon($(`pad-${pad.id}`), pad);
+    showSiteIcon($(`site-${pad.id}`)?.querySelector('.site-monogram'), pad);
+  }
+};
 function siteDomain(address) {
   try { return new URL(address).hostname.replace(/^www\./, ''); }
   catch { return address; }
@@ -382,6 +420,7 @@ function renderHomePads(pads) {
     copy.append(text('strong', pad.title), text('small', siteDomain(pad.url)));
     const mark = text('span', padInitial(pad), 'site-monogram');
     mark.dataset.tone = String(pad.id % 6);
+    showSiteIcon(mark, pad);
     entry.append(mark, copy);
     if (index < 9) entry.append(text('span', `⌘ ${index + 1}`, 'site-key'));
     entry.title = `${pad.title}\n${pad.url}`;
@@ -463,6 +502,7 @@ function renderPads(state, previous, rebuild, translate) {
       element = button(padInitial(pad), () => send('select', {id:pad.id}), 'pad');
       element.id = `pad-${pad.id}`;
       element.dataset.tone = String(pad.id % 6);
+      showSiteIcon(element, pad);
       element.classList.toggle('temporary', temporary);
       if (temporary && index === state.settings.pads.length) {
         const label = text('span', '↗ ' + state.temporary.length, 'temporary-caption');
@@ -608,6 +648,10 @@ window.render = state => {
   if (refreshSettings) settingsView = captureSettingsView();
   snapshot = state;
   const rebuild = padsChanged || temporaryChanged;
+  if (rebuild && siteIcons.size) {
+    const live = new Set(allTabs(state).map(iconOrigin));
+    for (const origin of siteIcons.keys()) if (!live.has(origin)) siteIcons.delete(origin);
+  }
   if (rebuild || selectionChanged || sleepingChanged || translate) renderPads(state, previous, rebuild, translate);
   if (rebuild || selectionChanged) revealActivePad();
   if (!before || Boolean(before.pads.length) !== Boolean(settings.pads.length)) {

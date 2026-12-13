@@ -1986,6 +1986,7 @@ name = "sliderust"
 version = "0.4.3"
 dependencies = [
  "anyhow",
+ "block2",
  "directories",
  "fs2",
  "global-hotkey",

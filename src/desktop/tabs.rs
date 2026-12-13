@@ -282,6 +282,11 @@ impl App {
         }
         entry.url = address;
         self.commit(updated)?;
+        // 網頁已在目前分頁載入，變更捷徑不會再有一次導覽完成通知。
+        if let Some(source) = self.pads.get(&id).and_then(|pad| pad.navigation.document()) {
+            self.icons.sync(&self.settings.pads, &self.temporary_info());
+            self.request_icon(source);
+        }
         self.toast("已更新起始網址");
         Ok(())
     }

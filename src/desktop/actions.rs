@@ -15,6 +15,7 @@ impl App {
         match command {
             Command::Ready {} => {
                 self.chrome_ready = true;
+                self.icons.replay();
                 self.show_pending_selection()?;
             }
             Command::SetShortcut { shortcut } => self.set_shortcut(shortcut)?,

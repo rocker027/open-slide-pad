@@ -440,6 +440,13 @@ button:active:not(:disabled) { filter: brightness(.96); }
 
 /* 臨時分頁與常用捷徑共用捲動區，以虛線和標籤區別。 */
 .pad.temporary:not(.active) { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+.site-monogram.has-icon, .rail .pad.has-icon {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 9%);
+}
+.has-icon img { width: 20px; height: 20px; object-fit: contain; pointer-events: none; }
+.rail .pad.has-icon:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.rail .pad.has-icon.active { box-shadow: inset 0 0 0 2px var(--accent); }
 .temporary-caption { padding-top: 5px; width: 30px; text-align: center; color: var(--muted); border-top: 1px solid var(--line); line-height: 14px; font-size: 11px; }
 .temporary-caption:first-child { padding-top: 0; border-top: none; }
 #temporary-group { margin-top: 16px; border-top: 1px solid var(--line); }

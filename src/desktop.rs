@@ -2,6 +2,7 @@ mod actions;
 mod bookmark_import;
 mod browser;
 mod chrome;
+mod favicon;
 mod focus;
 mod login;
 mod menus;
@@ -57,6 +58,7 @@ pub enum Event {
     Quit,
     Title(browser::Source, String),
     Load(browser::Source, bool, String),
+    SiteIcon { site: String, png: Option<String> },
     Crashed(u64),
     Popup(browser::Source, String),
     ImportLoaded(u32, Result<Vec<Bookmark>>),
@@ -73,6 +75,7 @@ struct App {
     window: Window,
     settings: Settings,
     store: SettingsStore,
+    icons: favicon::Icons,
     /// smoke 專用的 Chrome 根目錄；None 表示按下匯入時才解析真實目錄。
     chrome_root: Option<PathBuf>,
     imports: bookmark_import::ImportSession,
@@ -274,6 +277,7 @@ impl App {
             next_view_id: 1,
             window,
             home: settings.pads.is_empty(),
+            icons: favicon::Icons::new(store.data_dir(), &settings.pads),
             settings,
             store,
             chrome_root,
@@ -439,6 +443,7 @@ impl App {
         chrome::toast(&self.chrome, &self.settings.language.text(message));
     }
     fn sync_views(&mut self) -> Result<()> {
+        self.icons.sync(&self.settings.pads, &self.temporary_info());
         self.update_width()?;
         if !self.home
             && !self.overlay
@@ -496,8 +501,11 @@ impl App {
             "back": active.is_some_and(|pad| unsafe { pad.view.webview().canGoBack() }),
             "forward": active.is_some_and(|pad| unsafe { pad.view.webview().canGoForward() }),
         });
-        self.chrome
-            .evaluate_script(&format!("window.render({payload})"))?;
+        let mut script = format!("window.render({payload})");
+        if self.chrome_ready {
+            self.icons.append_updates(&mut script);
+        }
+        self.chrome.evaluate_script(&script)?;
         Ok(())
     }
     fn handle(&mut self, event: Event, flow: &mut ControlFlow) -> Result<()> {
@@ -533,6 +541,7 @@ impl App {
                 }
             }
             Event::Load(source, finished, address) => {
+                let mut loaded = false;
                 if let Some(pad) = self.live_view_mut(source) {
                     if !pad.accepts_load(&address, finished) {
                         return Ok(());
@@ -543,6 +552,7 @@ impl App {
                         if finished {
                             pad.load.finished();
                             pad.sleep.reset_retry();
+                            loaded = true;
                         } else {
                             pad.load.committed();
                         }
@@ -553,6 +563,21 @@ impl App {
                 }
                 // 有內容可顯示了：失敗畫面結束，把原生網頁視圖放回來。
                 self.sync_views()?;
+                if loaded {
+                    self.request_icon(source);
+                }
+            }
+            Event::SiteIcon { site, png } => {
+                self.icons.complete(site, png);
+                self.icons.pump(&self.proxy);
+                if self.chrome_ready {
+                    let mut script = String::new();
+                    self.icons.append_updates(&mut script);
+                    if !script.is_empty() {
+                        self.chrome.evaluate_script(&script)?;
+                    }
+                }
+                return Ok(());
             }
             Event::Crashed(id) => {
                 if let Some(pad) = self.pads.values_mut().find(|pad| pad.view_id() == id) {

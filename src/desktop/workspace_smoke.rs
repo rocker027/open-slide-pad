@@ -43,6 +43,8 @@ enum Stage {
     Changed,
     Cancelled,
     Bookmarks,
+    Icons,
+    InspectIcons,
     Finish,
 }
 
@@ -507,12 +509,53 @@ impl Probe {
                     return boxes.length===1 && boxes[0].value==='600';
                 })()"#,
                 )?;
+                self.stage = Stage::Icons;
+            }
+            Stage::Icons if self.reply.is_some() => {
+                ensure!(self.result("bookmarks")?, "缺少書籤檢查結果");
+                // 只增加未開啟的測試捷徑。首頁不建立遠端 WebView，也不為它們連網。
+                app.chrome.evaluate_script("window.closeOverlay()")?;
+                app.overlay = false;
+                app.home = true;
+                let active = app.settings.active;
+                let mut settings = app
+                    .settings
+                    .add("https://chatgpt.com/zh-Hant/translate/")?
+                    .add("https://broken.example.org/")?;
+                settings.active = active;
+                app.commit(settings)?;
+                app.sync_views()?;
+                app.render()?;
+                app.chrome.evaluate_script(
+                    "window.setSiteIcon('https://broken.example.org','iVBORw0KGgoAAAAA')",
+                )?;
+                self.selected_at = Instant::now();
+                self.stage = Stage::InspectIcons;
+            }
+            Stage::InspectIcons if self.selected_at.elapsed() >= Duration::from_millis(120) => {
+                smoke::inspect(
+                    app,
+                    "icons",
+                    r#"(() => {
+                    const rows = document.querySelectorAll('#saved-sites .site-monogram');
+                    const buttons = document.querySelectorAll('#pads .pad:not(.temporary)');
+                    const loaded = node => {
+                        const img = node.querySelector('img');
+                        return img && img.complete && !img.hidden && img.naturalWidth === 48 &&
+                            img.clientWidth === 20 && node.clientWidth === 30 && img.alt === '';
+                    };
+                    const fallback = node => node.textContent === 'BR' && !node.querySelector('img');
+                    return loaded(rows[rows.length-2]) && loaded(buttons[buttons.length-2]) &&
+                        fallback(rows[rows.length-1]) && fallback(buttons[buttons.length-1]) &&
+                        !buttons[0].querySelector('img') && !!buttons[0].textContent;
+                })()"#,
+                )?;
                 self.stage = Stage::Finish;
             }
             Stage::Finish if self.reply.is_some() => {
-                ensure!(self.result("bookmarks")?, "缺少書籤檢查結果");
+                ensure!(self.result("icons")?, "缺少網站圖示檢查結果");
                 eprintln!(
-                    "WORKSPACE SMOKE late_document=true stop_history_events=true stale_same_view=true zoom_native=true width_restore=true sleep_policy=true pause=true switch_menu=true switch_global=true preview_no_wake=true previous=true temporary=true keep_view=true undo_preferences=true focus_modes=true service_pasteboard=true preview_cancel=true import_batches=true"
+                    "WORKSPACE SMOKE late_document=true stop_history_events=true stale_same_view=true zoom_native=true width_restore=true sleep_policy=true pause=true switch_menu=true switch_global=true preview_no_wake=true previous=true temporary=true keep_view=true undo_preferences=true focus_modes=true service_pasteboard=true preview_cancel=true import_batches=true site_icons=true icon_fallback=true"
                 );
                 *flow = ControlFlow::Exit;
             }
