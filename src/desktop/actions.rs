@@ -1,8 +1,7 @@
 //! 原生選單與本機控制頁共用的命令分派。
-use super::{App, Command, browser, tabs};
+use super::{App, Command, tabs};
 use anyhow::Result;
 use sliderust::{
-    load::LoadFailure,
     model::{Settings, Side},
     panel::OpenedBy,
 };
@@ -213,7 +212,7 @@ impl App {
         };
         // 已在主執行緒，Wry 保持 WKWebView 的所有權。
         match command {
-            Command::Back {} => unsafe {
+            Command::Back {} if !pad.keeps_page() => unsafe {
                 if pad.view.webview().goBack().is_some() {
                     pad.navigation.advance();
                     pad.pending = None;
@@ -234,15 +233,10 @@ impl App {
                 pad.pending = None;
             }
             Command::Stop {} => {}
-            // 與畫面上按鈕的顯示條件相同：連不上、而且歷史裡找得到原頁面才生效。
-            // 原頁面 commit 後失敗畫面才結束，這段期間仍顯示錯誤畫面。
-            Command::DismissFailure {} => {
-                if pad.load.failure() == Some(LoadFailure::Unreachable)
-                    && browser::go_to_previous_page(&pad.view)
-                {
-                    pad.navigation.advance();
-                    pad.pending = None;
-                }
+            // 原頁面仍在時立刻顯示。需要從歷史載回時，commit 後失敗畫面才結束。
+            Command::Back {} | Command::DismissFailure {} => {
+                pad.dismiss_failure();
+                self.page_focus = pad.load.failure().is_none();
             }
             _ => pad.reload()?,
         }

@@ -172,7 +172,7 @@ const catalog=JSON.parse(fs.readFileSync(path.join(__dirname, '../ui/locales/en.
 const i18nSource=fs.readFileSync(path.join(__dirname, '../ui/i18n.js'), 'utf8').replace('/* SLIDERUST_ENGLISH */', JSON.stringify(catalog));
 vm.runInContext(i18nSource,ctx);
 const settingsSource=fs.readFileSync(path.join(__dirname, '../ui/settings.js'), 'utf8');
-const appSource=fs.readFileSync(path.join(__dirname, '../ui/lookup.js'), 'utf8')+'\n'+fs.readFileSync(path.join(__dirname, '../ui/switcher.js'), 'utf8')+'\n'+fs.readFileSync(path.join(__dirname, '../ui/tabs.js'), 'utf8')+'\n'+settingsSource+'\n'+fs.readFileSync(sourcePath, 'utf8').replace('/* SLIDERUST_VERSION */', '9.9.9');
+const appSource=fs.readFileSync(path.join(__dirname, '../ui/lookup.js'), 'utf8')+'\n'+fs.readFileSync(path.join(__dirname, '../ui/switcher.js'), 'utf8')+'\n'+fs.readFileSync(path.join(__dirname, '../ui/tabs.js'), 'utf8')+'\n'+settingsSource+'\n'+fs.readFileSync(path.join(__dirname, '../ui/rail.js'), 'utf8')+'\n'+fs.readFileSync(path.join(__dirname, '../ui/page.js'), 'utf8')+'\n'+fs.readFileSync(sourcePath, 'utf8').replace('/* SLIDERUST_VERSION */', '9.9.9');
 vm.runInContext(appSource, ctx);
 for (const [,key] of appSource.matchAll(/\bt\('([^']+)'/g)) assert.ok(Object.hasOwn(catalog,key), `Missing translation: ${key}`);
 for (const [,key] of html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) assert.ok(Object.hasOwn(catalog,key), `Missing static translation: ${key}`);
@@ -1018,3 +1018,4 @@ console.log('PASS active site reveal on selection and height changes without scr
 require('./test-workspace.cjs')({window:ctx.window, document, event, sent, populated, full});
 require('./test-panel.cjs')({window:ctx.window, document, event, sent, populated, full});
 require('./test-site-icons.cjs')({window:ctx.window, document, event, sent, populated});
+require('./test-navigation.cjs')({window:ctx.window, document, event, sent, populated, full, runTimers});

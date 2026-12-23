@@ -155,7 +155,7 @@ pub(super) fn build(
 }
 
 /// 歷史中離目前最近的一個 http(s) 頁面。
-/// 每次失敗的載入都會留下一筆 about:blank，所以「回到原本的頁面」不能只退一步。
+/// 被 WebKit 封鎖的網址每次失敗都會留下一筆 about:blank，所以「回到原本的頁面」不能只退一步。
 fn previous_page(view: &WebView) -> Option<Retained<WKBackForwardListItem>> {
     use wry::WebViewExtMacOS;
     // 已在主執行緒，Wry 保持 WKWebView 的所有權。

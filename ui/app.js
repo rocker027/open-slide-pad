@@ -28,6 +28,8 @@ function text(tag, content, className = '') {
   return element;
 }
 const TOAST_DURATION_MS = 8000;
+const NOTICE_DURATION_MS = 2200;
+let toastDuration = TOAST_DURATION_MS;
 function hideToast() {
   clearTimeout(toastTimer);
   $('toast').hidden = true;
@@ -35,13 +37,16 @@ function hideToast() {
 function armToastTimer() {
   clearTimeout(toastTimer);
   if ($('toast').contains(document.activeElement) || $('toast').matches(':hover')) return;
-  toastTimer = setTimeout(hideToast, TOAST_DURATION_MS);
+  toastTimer = setTimeout(hideToast, toastDuration);
 }
-window.showToast = message => {
+window.showToast = (message, brief = false) => {
+  toastDuration = brief ? NOTICE_DURATION_MS : TOAST_DURATION_MS;
+  $('toast').setAttribute('role', brief ? 'status' : 'alert');
+  $('toast').classList.toggle('brief', brief);
   $('toast-text').textContent = message;
   $('toast').hidden = false;
   const feedback = $('form-feedback');
-  if (feedback) {
+  if (feedback && !brief) {
     feedback.textContent = message;
     feedback.hidden = false;
   }
@@ -86,7 +91,7 @@ function focusSiteFilter() {
 window.focusAddress = () => {
   window.closeOverlay();
   $('address').focus();
-  $('address').select();
+  revealAddress();
 };
 function overlay(title, mode) {
   if (mode !== 'import') cancelImport();
@@ -400,6 +405,8 @@ window.setSiteIcon = (origin, png) => {
   for (const pad of matches) {
     showSiteIcon($(`pad-${pad.id}`), pad);
     showSiteIcon($(`site-${pad.id}`)?.querySelector('.site-monogram'), pad);
+    showSiteIcon($(`switch-option-${pad.id}`)?.querySelector('.site-monogram'), pad);
+    if ($('pending-mark').dataset.site === String(pad.id)) showSiteIcon($('pending-mark'), pad);
   }
 };
 function siteDomain(address) {
@@ -480,100 +487,6 @@ function renderHomeGuidance(state) {
   $('home-pin').textContent = pinned ? t('取消固定顯示') : t('固定顯示側欄');
   $('home-pin').setAttribute('aria-pressed', String(pinned));
 }
-// 用 ID 找到切換後的按鈕，只捲到可見位置，不改變鍵盤焦點。
-function revealActivePad() {
-  if (!snapshot || snapshot.home) return;
-  const active = $(`pad-${currentId(snapshot)}`);
-  active?.scrollIntoView({block:'nearest', inline:'nearest'});
-}
-let railWindowHeight = window.innerHeight;
-window.onresize = () => {
-  if (window.innerHeight === railWindowHeight) return;
-  railWindowHeight = window.innerHeight;
-  revealActivePad();
-};
-function renderPads(state, previous, rebuild, translate) {
-  if (rebuild) $('pads').replaceChildren();
-  allTabs(state).forEach((pad, index) => {
-    const temporary = index >= state.settings.pads.length;
-    const numbered = !temporary && index < 9;
-    let element = rebuild ? null : $(`pad-${pad.id}`);
-    if (rebuild) {
-      element = button(padInitial(pad), () => send('select', {id:pad.id}), 'pad');
-      element.id = `pad-${pad.id}`;
-      element.dataset.tone = String(pad.id % 6);
-      showSiteIcon(element, pad);
-      element.classList.toggle('temporary', temporary);
-      if (temporary && index === state.settings.pads.length) {
-        const label = text('span', '↗ ' + state.temporary.length, 'temporary-caption');
-        label.id = 'rail-temporary-count';
-        label.setAttribute('aria-hidden','true');
-        $('pads').append(label);
-      }
-      if (numbered) element.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
-      element.oncontextmenu = event => {
-        event.preventDefault();
-        send('pad_menu', {id:pad.id});
-      };
-      element.onkeydown = event => {
-        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-          event.preventDefault();
-          send('pad_menu', {id:pad.id});
-        }
-      };
-      $('pads').append(element);
-    }
-    const selected = !state.home && currentId(state) === pad.id;
-    if (rebuild || selected !== (!previous.home && currentId(previous) === pad.id)) {
-      element.classList.toggle('active', selected);
-      element.setAttribute('aria-pressed', String(selected));
-    }
-    const sleeping = Boolean(state.sleeping?.includes(pad.id));
-    if (!rebuild && !translate && sleeping === Boolean(previous.sleeping?.includes(pad.id))) return;
-    element.classList.toggle('sleeping', sleeping);
-    const name = (temporary ? t('臨時瀏覽') + ' (' + state.temporary.length + ') · ' : '') + pad.title + (sleeping ? ` · ${t('已休眠')}` : '');
-    element.title = name + (numbered ? ` · ⌘${index + 1}` : '');
-    element.setAttribute('aria-label', name);
-  });
-}
-function setReloadMode(stoppable) {
-  const control = $('reload');
-  const label = stoppable ? '停止載入' : '重新整理';
-  control.dataset.action = stoppable ? 'stop' : 'reload';
-  control.classList.toggle('stoppable', stoppable);
-  // 同步 data-i18n 屬性，之後切換語言時 localizeDocument 才會翻成正確的標籤。
-  ['title', 'aria-label'].forEach(attribute => {
-    control.setAttribute(`data-i18n-${attribute}`, label);
-    control.setAttribute(attribute, t(label));
-  });
-}
-function renderLoadState(state, previous, translate) {
-  const loading = !state.home && Boolean(state.loading);
-  const failed = !state.home && Boolean(state.failure);
-  if (!previous || loading !== (!previous.home && Boolean(previous.loading))) {
-    setReloadMode(loading);
-    $('status').classList.toggle('loading', loading);
-    $('progress').hidden = !loading;
-  }
-  if (loading) {
-    // 剛開始還沒有進度時也露出一小段，讓人知道已經在載入。
-    const percent = Math.round(Math.max(state.progress || 0, 0.08) * 100);
-    if ($('progress').getAttribute('aria-valuenow') !== String(percent)) {
-      $('progress-bar').style.width = `${percent}%`;
-      $('progress').setAttribute('aria-valuenow', String(percent));
-    }
-  }
-  if (previous && !translate && state.home === previous.home && state.failure === previous.failure
-      && state.dismissible === previous.dismissible && state.address === previous.address) return;
-  $('load-error').hidden = !failed;
-  $('load-dismiss').hidden = !(failed && state.dismissible);
-  if (!failed) return;
-  const crashed = state.failure === 'crashed';
-  $('load-error-title').textContent = crashed ? t('網頁意外停止') : t('無法載入這個頁面');
-  $('load-error-detail').textContent = crashed
-    ? t('這個網頁的處理程序已結束，重新載入即可繼續。') : t('請檢查網路連線或網址，然後再試一次。');
-  $('load-error-address').textContent = state.address || '';
-}
 function samePads(before, pads) {
   return before?.length === pads.length && pads.every(({id, title, url}, i) =>
     before[i].id === id && before[i].title === title && before[i].url === url);
@@ -609,9 +522,9 @@ function renderToolbar(state, previous, translate) {
     field.placeholder = home ? t('臨時開啟網址或搜尋') : t('搜尋或輸入網址');
     field.setAttribute('aria-label', home ? field.placeholder : t('網址或搜尋'));
   }
-  const address = home ? '' : (state.address || '');
-  if (document.activeElement !== $('address') && $('address').value !== address) $('address').value = address;
+  renderAddress(state, previous);
   renderLoadState(state, previous, translate);
+  renderPending(state);
 }
 function renderStatus(state, previous, translate) {
   const label = state.home ? t('首頁') : state.failure ? t('載入失敗') : state.loading ? t('正在載入…') : state.title || t('準備就緒');
@@ -647,6 +560,7 @@ window.render = state => {
     padsChanged || translate || preferencesChanged(previous, state));
   if (refreshSettings) settingsView = captureSettingsView();
   snapshot = state;
+  if (selectionChanged) showRailHint(null);
   const rebuild = padsChanged || temporaryChanged;
   if (rebuild && siteIcons.size) {
     const live = new Set(allTabs(state).map(iconOrigin));
@@ -687,7 +601,10 @@ $('site-filter').oninput = () => {
 };
 $('site-filter').onkeydown = navigateSiteList;
 $('saved-sites').onkeydown = navigateSiteList;
-$('pads').onkeydown = navigateSiteList;
+$('pads').onkeydown = event => {
+  reorderPadByKey(event);
+  navigateSiteList(event);
+};
 function clearSiteFilter() {
   $('site-filter').value = '';
   $('site-filter').oninput();
@@ -723,7 +640,14 @@ $('address-form').onsubmit = event => {
   send('navigate', {address:$('address').value});
   $('address').blur();
 };
-$('address').onfocus = () => $('address').select();
+$('address').onfocus = revealAddress;
+$('address').onblur = settleAddress;
+$('address').onmousedown = event => {
+  if (isEditingAddress) return;
+  event.preventDefault();
+  $('address').focus();
+  revealAddress();
+};
 function canonicalSite(address) {
   try { const url = new URL(address); return url.origin + url.pathname.replace(/\/$/, '') + url.search; }
   catch { return address; }
@@ -767,6 +691,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape') {
     event.preventDefault();
+    if (cancelPadDrag()) return;
     if (!overlayMode && snapshot?.home && filter.value &&
         (event.target === filter || $('saved-sites').contains(event.target))) {
       clearSiteFilter();

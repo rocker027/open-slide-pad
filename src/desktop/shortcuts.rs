@@ -83,11 +83,10 @@ impl App {
                     SaveOutcome::CommittedWithWarning(warning) => Some(warning),
                     SaveOutcome::Durable => applied.cleanup_warning,
                 };
-                self.toast(
-                    self.switch_error
-                        .as_deref()
-                        .unwrap_or("快速切換快捷鍵已更新"),
-                );
+                match &self.switch_error {
+                    Some(warning) => self.toast(warning),
+                    None => self.notice("快速切換快捷鍵已更新"),
+                }
                 Ok(())
             }
             Err(error) => {
@@ -124,11 +123,10 @@ impl App {
                 self.shortcut_error = (!warnings.is_empty()).then(|| warnings.join("；"));
                 self.update_switch_menu();
                 self.update_shortcut_tooltip();
-                self.toast(
-                    self.shortcut_error
-                        .as_deref()
-                        .unwrap_or("快捷鍵已套用，重新啟動後也會保留"),
-                );
+                match &self.shortcut_error {
+                    Some(warning) => self.toast(warning),
+                    None => self.notice("快捷鍵已套用，重新啟動後也會保留"),
+                }
                 Ok(())
             }
             Err(error) => {

@@ -59,9 +59,9 @@ if __name__ == "__main__":
         raise SystemExit("Requires macOS")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("target/debug/sliderust"))
-    parser.add_argument("modes", nargs="*", help="idle, motion, off, cross, cycles")
+    parser.add_argument("modes", nargs="*", help="idle, motion, off, pinned, cross, cycles")
     args = parser.parse_args()
     for scenario in args.modes or ["idle", "motion", "off"]:
-        if scenario not in {"idle", "motion", "off", "cross", "cycles"}:
+        if scenario not in {"idle", "motion", "off", "pinned", "cross", "cycles"}:
             parser.error(f"Unknown mode: {scenario}")
         measure(args.binary.resolve(), scenario)

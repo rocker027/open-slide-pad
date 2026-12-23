@@ -1,8 +1,16 @@
 //! 以原生選單與 responder 契約驗證整合，不送出系統鍵盤輸入。
-use super::{App, Event, browser, chrome::Command, menus, native, shortcuts};
+use super::{
+    App, Event, browser,
+    chrome::Command,
+    menus,
+    native::{self, has_focus},
+    shortcuts,
+};
 use anyhow::{Context, Result, ensure};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSRunningApplication, NSWorkspace,
+};
 use objc2_foundation::{NSPoint, NSString};
 use sliderust::{i18n::Language, load::LoadFailure, shortcut::Shortcut};
 use std::time::{Duration, Instant};
@@ -60,6 +68,7 @@ pub struct Probe {
     load_failure_result: Option<bool>,
     import_result: Option<bool>,
     frames_started: Option<Instant>,
+    origin: Option<i32>,
     frames_polled: Option<Instant>,
     frames_loaded: Option<Instant>,
     started: Option<Instant>,
@@ -67,8 +76,8 @@ pub struct Probe {
     popup_link: Option<u64>,
 }
 
-// 本機沒有服務監聽的埠：連線立刻被拒，用來重現「載入失敗」。
-const UNREACHABLE: &str = "http://127.0.0.1:1/";
+// WebKit 封鎖的埠：立刻失敗並換成 about:blank。一般的連線被拒由 recovery_smoke 驗證。
+pub(super) const UNREACHABLE: &str = "http://127.0.0.1:1/";
 // fixture 裡唯一會被勾選匯入的書籤；匯入只寫設定，不載入，所以不需要真的連上。
 const IMPORTED: &str = "https://www.iana.org/domains/reserved";
 
@@ -223,11 +232,19 @@ impl Probe {
             Stage::NewPadResult => {
                 if let Some(passed) = self.new_pad_result {
                     ensure!(passed, "⌘T 未開啟新增表單並取得焦點");
+                    self.origin =
+                        owner_pid(NSWorkspace::sharedWorkspace().menuBarOwningApplication());
                     shortcut("w", 0x0d)?;
                     self.stage = Stage::Hidden;
                 }
             }
-            Stage::Hidden if !app.visible && app.animation.is_none() => {
+            Stage::Hidden
+                if !app.visible
+                    && app.animation.is_none()
+                    && !native::is_active()
+                    && self.origin
+                        == owner_pid(NSWorkspace::sharedWorkspace().frontmostApplication()) =>
+            {
                 ensure!(!app.chrome.ns_window().isVisible(), "⌘W 尚未收合原生視窗");
                 app.handle(Event::Command(Command::ShowSettings {}), flow)?;
                 app.chrome
@@ -478,7 +495,7 @@ impl Probe {
                     "匯入後應回到首頁並清空候選"
                 );
                 eprintln!(
-                    "SMOKE chrome_ready=true remote_page_loaded=true user_agent=true embedded_frames=true spa_navigation=true native_menu_address=true native_menu_new_pad=true native_menu_hide=true shortcut_form=true native_shortcut_update=true shortcut_persistence=true shortcut_event_filter=true shortcut_labels=true native_resize=true webview_layout=true resize_persistence=true resize_rollback=true resize_grip=true english_default=true language_ipc=true language_persistence=true language_rollback=true language_menus=true language_preserves_sites=true select_policy=true load_failure_screen=true load_retry=true load_dismiss=true bookmark_import=true"
+                    "SMOKE chrome_ready=true remote_page_loaded=true user_agent=true embedded_frames=true spa_navigation=true native_menu_address=true native_menu_new_pad=true native_menu_hide=true focus_returned=true shortcut_form=true native_shortcut_update=true shortcut_persistence=true shortcut_event_filter=true shortcut_labels=true native_resize=true webview_layout=true resize_persistence=true resize_rollback=true resize_grip=true english_default=true language_ipc=true language_persistence=true language_rollback=true language_menus=true language_preserves_sites=true select_policy=true load_failure_screen=true load_retry=true load_dismiss=true bookmark_import=true"
                 );
                 self.stage = Stage::Done;
                 *flow = ControlFlow::Exit;
@@ -823,6 +840,10 @@ fn active_pad(app: &App) -> Result<&super::BrowserPad> {
         .context("smoke 網站不存在")
 }
 
+fn owner_pid(app: Option<objc2::rc::Retained<NSRunningApplication>>) -> Option<i32> {
+    app.map(|app| app.processIdentifier())
+}
+
 /// 連不上的網站：由輪詢推斷出失敗，且原生網頁視圖已讓位給控制面板的錯誤畫面。
 fn load_failed(app: &App) -> Result<bool> {
     let pad = active_pad(app)?;
@@ -833,6 +854,7 @@ fn load_failed(app: &App) -> Result<bool> {
         pad.view.webview().isHidden(),
         "載入失敗後原生網頁視圖仍蓋住錯誤畫面"
     );
+    ensure!(has_focus(&app.chrome), "載入失敗後鍵盤焦點沒有回到控制面板");
     Ok(true)
 }
 
@@ -841,14 +863,6 @@ fn active_view(app: &App) -> Result<&WebView> {
         .and_then(|id| app.pads.get(&id))
         .map(|pad| &pad.view)
         .context("smoke 網站不存在")
-}
-
-fn has_focus(view: &WebView) -> bool {
-    view.ns_window().firstResponder().is_some_and(|responder| {
-        responder
-            .downcast_ref::<NSView>()
-            .is_some_and(|focused| focused.isDescendantOf(&view.webview()))
-    })
 }
 
 pub(super) fn inspect(app: &App, name: &'static str, script: &str) -> Result<()> {

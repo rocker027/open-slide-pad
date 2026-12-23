@@ -146,9 +146,9 @@ pub fn build(window: &Window, proxy: EventLoopProxy<Event>, ephemeral: bool) -> 
         .build_as_child(window)?)
 }
 
-pub fn toast(view: &WebView, message: &str) {
+pub fn toast(view: &WebView, message: &str, brief: bool) {
     if let Ok(encoded) = serde_json::to_string(message)
-        && let Err(error) = view.evaluate_script(&format!("window.showToast({encoded})"))
+        && let Err(error) = view.evaluate_script(&format!("window.showToast({encoded},{brief})"))
     {
         eprintln!("提示訊息無法顯示：{error}");
     }
@@ -172,6 +172,8 @@ fn document() -> String {
             include_str!("../../ui/switcher.js"),
         )
         .replace("// SLIDERUST_LOOKUP", include_str!("../../ui/lookup.js"))
+        .replace("// SLIDERUST_RAIL", include_str!("../../ui/rail.js"))
+        .replace("// SLIDERUST_PAGE", include_str!("../../ui/page.js"))
         .replace("// SLIDERUST_SCRIPT", include_str!("../../ui/app.js"))
         .replace("/* SLIDERUST_VERSION */", env!("CARGO_PKG_VERSION"))
 }

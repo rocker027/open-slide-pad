@@ -93,7 +93,7 @@ impl App {
                 self.save_site(id, None, preferences)?;
             }
         }
-        self.toast(&format!("{}%", percent));
+        self.notice(&format!("{}%", percent));
         Ok(())
     }
 
@@ -102,7 +102,7 @@ impl App {
         let now = Instant::now();
         let pause = !pad.sleep.paused(now);
         pad.sleep.pause(now, pause);
-        self.toast(if pause {
+        self.notice(if pause {
             "已暫停此分頁休眠 30 分鐘"
         } else {
             "已恢復分頁休眠"

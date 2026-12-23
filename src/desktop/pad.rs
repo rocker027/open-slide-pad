@@ -1,9 +1,10 @@
 //! 一個已建立原生網頁視圖的網站分頁，以及它的載入狀態。
 use super::browser;
 use anyhow::Result;
-use sliderust::load::LoadWatch;
+use sliderust::load::{LoadFailure, LoadWatch};
 use sliderust::model::web_url;
 use sliderust::sleep::SleepTimer;
+use tao::dpi::LogicalSize;
 use wry::{WebView, WebViewExtMacOS};
 
 /// 進度條至少前進這麼多才重畫，避免每次輪詢都送一次畫面更新。
@@ -39,9 +40,30 @@ pub(super) struct BrowserPad {
     pub(super) load: LoadWatch,
     pub(super) progress: f64,
     pub(super) history: (bool, bool),
+    pub(super) painted: bool,
+    pub(super) size: LogicalSize<f64>,
 }
 
 impl BrowserPad {
+    pub(super) fn presentable(&self) -> bool {
+        self.painted && self.load.failure().is_none()
+    }
+
+    pub(super) fn paint(&mut self, address: &str) -> bool {
+        let first = !self.painted && web_url(address).is_ok();
+        self.painted |= first;
+        first
+    }
+
+    pub(super) fn fit(&mut self, size: LogicalSize<f64>) -> Result<()> {
+        if self.size != size {
+            self.view
+                .set_bounds(browser::bounds(size.width, size.height))?;
+            self.size = size;
+        }
+        Ok(())
+    }
+
     pub(super) fn view_id(&self) -> u64 {
         self.navigation.source().view_id
     }
@@ -76,15 +98,25 @@ impl BrowserPad {
 
     /// 進度、網址與歷史只影響控制面板。只有進出失敗頁才要切換原生頁面的可見性。
     pub(super) fn refresh_navigation(&mut self) -> NavigationUpdate {
-        let was_failed = self.load.failure().is_some();
+        let was_hidden = !self.presentable();
         // 首次載入失敗時原生 URL 可能為空，仍須處理載入狀態。
         let load_changed = self.refresh_load();
         let history_changed = self.refresh_history();
+        self.settle_paint();
         NavigationUpdate::for_change(
-            was_failed,
-            self.load.failure().is_some(),
+            was_hidden,
+            !self.presentable(),
             load_changed || history_changed,
         )
+    }
+
+    fn settle_paint(&mut self) {
+        if !self.painted
+            && !self.loading()
+            && let Some(address) = browser::current_url(&self.view)
+        {
+            self.paint(&address);
+        }
     }
 
     // pushState／replaceState 不會觸發載入 callback，直接讀原生導覽狀態。
@@ -130,9 +162,48 @@ impl BrowserPad {
         changed || moved
     }
 
+    fn has_document(&self) -> bool {
+        browser::current_url(&self.view).is_some_and(|url| !url.starts_with("about:"))
+    }
+
+    pub(super) fn keeps_page(&self) -> bool {
+        // SAFETY: 主執行緒在 Wry 擁有的 WebView 生命週期內讀取狀態。
+        let native_loading = unsafe { self.view.webview().isLoading() };
+        self.load.failure() == Some(LoadFailure::Unreachable)
+            && self.painted
+            && self.has_document()
+            && !native_loading
+    }
+
+    pub(super) fn can_dismiss(&self) -> bool {
+        self.keeps_page()
+            || (self.load.failure() == Some(LoadFailure::Unreachable)
+                && browser::current_url(&self.view).is_some_and(|url| url.starts_with("about:"))
+                && browser::has_previous_page(&self.view))
+    }
+
+    pub(super) fn dismiss_failure(&mut self) {
+        if self.keeps_page() {
+            self.show_kept_page();
+        } else if self.can_dismiss() && browser::go_to_previous_page(&self.view) {
+            self.navigation.advance();
+            self.pending = None;
+        }
+    }
+
+    fn show_kept_page(&mut self) {
+        self.load.dismissed();
+        self.pending = None;
+        self.refresh_history();
+        // SAFETY: 主執行緒在 Wry 擁有的 WebView 生命週期內讀取狀態。
+        if let Some(title) = unsafe { self.view.webview().title() } {
+            self.title = title.to_string();
+        }
+    }
+
     /// 重新載入；失敗畫面上則重試當初要求的網址（失敗的載入沒有可 reload 的頁面）。
     pub(super) fn reload(&mut self) -> Result<()> {
-        if self.load.failure().is_none() {
+        if self.load.failure().is_none() && self.has_document() {
             if unsafe { self.view.webview().reload() }.is_some() {
                 self.navigation.advance();
             }

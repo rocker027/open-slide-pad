@@ -11,6 +11,7 @@ enum Mode {
     Off,
     Cross,
     Cycles,
+    Pinned,
 }
 
 pub(super) struct Probe {
@@ -22,6 +23,7 @@ pub(super) struct Probe {
     opened: Vec<u128>,
     shown: Vec<u128>,
     closed: usize,
+    motion: Option<Instant>,
 }
 
 impl Probe {
@@ -35,6 +37,7 @@ impl Probe {
             Some("off") => Mode::Off,
             Some("cross") => Mode::Cross,
             Some("cycles") => Mode::Cycles,
+            Some("pinned") => Mode::Pinned,
             _ => anyhow::bail!("量測模式不正確"),
         };
         let start = Instant::now() + Duration::from_secs(5);
@@ -52,11 +55,28 @@ impl Probe {
             opened: vec![],
             shown: vec![],
             closed: 0,
+            motion: (mode == Mode::Cycles).then_some(start),
         }))
+    }
+
+    pub fn next_motion(&self, now: Instant) -> Option<Instant> {
+        self.motion.filter(|at| *at > now)
+    }
+
+    pub fn moved(&mut self, now: Instant) -> bool {
+        let Some(at) = self.motion.filter(|at| *at <= now) else {
+            return false;
+        };
+        self.motion = Some(at + Duration::from_secs(2));
+        true
     }
 
     pub fn enabled(&self) -> bool {
         self.mode != Mode::Off
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.mode == Mode::Pinned
     }
 
     pub fn prepare(&mut self, screens: &[Frame]) -> Result<()> {

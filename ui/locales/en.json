@@ -343,5 +343,9 @@
   "原生測試與量測必須使用空白的暫存目錄": "Native tests and measurements require an empty temporary folder",
   "無法設定選單快捷鍵：{error:#}": "Unable to set the menu shortcut: {error:#}",
   "跨螢幕量測需要左右相鄰的螢幕": "Testing display seams requires adjacent screens",
-  "已開啟": "Open"
+  "已開啟": "Open",
+  "已停止載入": "Loading stopped",
+  "開啟或搜尋「{query}」": "Open or search “{query}”",
+  "在新的臨時分頁開啟": "Opens in a new temporary tab",
+  "拖曳側欄的網站可以調整順序，也可以按 ⌥↑ 或 ⌥↓。": "Drag sites in the rail to reorder them, or press ⌥↑ or ⌥↓."
 }

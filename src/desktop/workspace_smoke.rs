@@ -1,12 +1,15 @@
 //! 以獨立資料和本機頁面驗證網站設定、切換、休眠與 macOS 選字服務。
 use super::{
-    App, Event, chrome::Command, services::SelectionProvider, sleep_smoke::Fixture, smoke,
-    tabs::TabAction,
+    App, Event, browser, chrome::Command, native, recovery_smoke::Recovery,
+    services::SelectionProvider, sleep_smoke::Fixture, smoke, tabs::TabAction,
 };
 use anyhow::{Context, Result, ensure};
-use objc2::msg_send;
-use objc2_app_kit::{NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString};
-use objc2_foundation::NSString;
+use objc2::{MainThreadMarker, msg_send};
+use objc2_app_kit::{
+    NSBackingStoreType, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSWindow,
+    NSWindowStyleMask,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use sliderust::{lookup::LookupService, preferences::SitePreferences, shortcut::Shortcut};
 use std::{
     sync::atomic::Ordering,
@@ -42,6 +45,8 @@ enum Stage {
     Read,
     Changed,
     Cancelled,
+    Recovery,
+    OtherWindow,
     Bookmarks,
     Icons,
     InspectIcons,
@@ -50,6 +55,7 @@ enum Stage {
 
 pub(super) struct Probe {
     fixture: Fixture,
+    recovery: Recovery,
     started: Instant,
     stage: Stage,
     reply: Option<(&'static str, bool)>,
@@ -63,6 +69,7 @@ impl Probe {
     pub fn new() -> Result<Self> {
         Ok(Self {
             fixture: Fixture::new()?,
+            recovery: Recovery::new()?,
             started: Instant::now(),
             stage: Stage::Start,
             reply: None,
@@ -94,11 +101,14 @@ impl Probe {
     pub fn poll(&mut self, app: &mut App, flow: &mut ControlFlow) -> Result<()> {
         ensure!(
             self.started.elapsed() < Duration::from_secs(40),
-            "工作區測試逾時 {:?} active={:?} overlay={} loading={}",
+            "工作區測試逾時 {:?} {:?} active={:?} overlay={} loading={} visible={} active_app={}",
             self.stage,
+            self.recovery,
             app.current_id(),
             app.overlay,
-            !loaded(app)
+            !loaded(app),
+            app.visible,
+            native::is_active()
         );
         match self.stage {
             Stage::Start
@@ -324,9 +334,19 @@ impl Probe {
                     }),
                     flow,
                 )?;
+                ensure!(
+                    !app.pads[&2].painted
+                        && app.pads[&2].view.webview().isHidden()
+                        && native::has_focus(&app.pads[&2].view),
+                    "首次繪製前應隱藏空白頁，並先交出鍵盤焦點"
+                );
                 self.stage = Stage::Other;
             }
             Stage::Other if loaded(app) => {
+                ensure!(
+                    app.pads[&2].painted && native::has_focus(&app.pads[&2].view),
+                    "首次繪製後未顯示頁面或遺失鍵盤焦點"
+                );
                 ensure!(
                     app.frame.width == expected_width(app, app.settings.width),
                     "第二站未恢復預設寬度"
@@ -393,6 +413,7 @@ impl Probe {
             }
             Stage::Previous if app.current_id() == Some(2) && loaded(app) => {
                 measure_switching(app, flow)?;
+                verify_lazy_layout(app, flow)?;
                 app.handle(Event::Command(Command::Home {}), flow)?;
                 app.handle(
                     Event::Command(Command::Navigate {
@@ -482,6 +503,17 @@ impl Probe {
                     "取消後傳送或保存選字"
                 );
                 app.chrome.evaluate_script("window.closeOverlay()")?;
+                app.open_temporary(&format!("{}cancel", self.address()))?;
+                app.sync_views()?;
+                self.stage = Stage::Recovery;
+            }
+            Stage::Recovery => {
+                if self.recovery.poll(app, flow, &self.fixture)? {
+                    self.stage = Stage::OtherWindow;
+                }
+            }
+            Stage::OtherWindow if native::is_active() => {
+                verify_other_window(app)?;
                 write_bookmarks(app)?;
                 app.show_import()?;
                 self.import_batch = app.imports.batch();
@@ -555,7 +587,7 @@ impl Probe {
             Stage::Finish if self.reply.is_some() => {
                 ensure!(self.result("icons")?, "缺少網站圖示檢查結果");
                 eprintln!(
-                    "WORKSPACE SMOKE late_document=true stop_history_events=true stale_same_view=true zoom_native=true width_restore=true sleep_policy=true pause=true switch_menu=true switch_global=true preview_no_wake=true previous=true temporary=true keep_view=true undo_preferences=true focus_modes=true service_pasteboard=true preview_cancel=true import_batches=true site_icons=true icon_fallback=true"
+                    "WORKSPACE SMOKE late_document=true stop_history_events=true stale_same_view=true zoom_native=true width_restore=true sleep_policy=true pause=true switch_menu=true switch_global=true preview_no_wake=true previous=true temporary=true keep_view=true undo_preferences=true focus_modes=true service_pasteboard=true preview_cancel=true import_batches=true site_icons=true icon_fallback=true pending_page=true page_focus=true lazy_layout=true first_stop_reload=true corrected_stop_reload=true keep_page=true generated_reload=true failed_page_focus=true dialog_keeps_focus=true"
                 );
                 *flow = ControlFlow::Exit;
             }
@@ -565,7 +597,7 @@ impl Probe {
     }
 }
 
-fn loaded(app: &App) -> bool {
+pub(super) fn loaded(app: &App) -> bool {
     app.current_id()
         .and_then(|id| app.pads.get(&id))
         .is_some_and(|pad| {
@@ -628,6 +660,53 @@ fn measure_switching(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
     eprintln!(
         "WORKSPACE warm_switch_commands=100 p50_us={} p95_us={}",
         us[49], us[94]
+    );
+    Ok(())
+}
+
+fn verify_lazy_layout(app: &mut App, flow: &mut ControlFlow) -> Result<()> {
+    let width = |app: &App, id: u64| app.pads[&id].view.webview().frame().size.width;
+    let (hidden, before) = (width(app, 1), app.settings.width);
+    for next in [before + 40., before] {
+        app.handle(Event::Command(Command::Width { width: next }), flow)
+            .with_context(|| format!("寬度 {before} 改為 {next}，目前 {:?}", app.frame))?;
+        let expected = app.content_size().width - browser::CHROME_WIDTH;
+        ensure!(
+            width(app, 1) == hidden && (width(app, 2) - expected).abs() < 1.,
+            "改變尺寸時重排了隱藏的網站，或目前網站尺寸不正確"
+        );
+    }
+    app.handle(Event::Command(Command::Select { id: 1 }), flow)?;
+    let expected = app.content_size().width - browser::CHROME_WIDTH;
+    ensure!(
+        (width(app, 1) - expected).abs() < 1.,
+        "切回網站時沒有補上目前尺寸"
+    );
+    app.handle(Event::Command(Command::Select { id: 2 }), flow)
+}
+
+fn verify_other_window(app: &App) -> Result<()> {
+    let mtm = MainThreadMarker::new().context("原生測試必須在主執行緒")?;
+    // SAFETY: 在主執行緒建立視窗，並停用關閉時自動釋放，由 Retained 管理生命週期。
+    let dialog = unsafe {
+        let dialog = NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            NSRect::new(NSPoint::new(80., 80.), NSSize::new(160., 90.)),
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        dialog.setReleasedWhenClosed(false);
+        dialog
+    };
+    dialog.makeKeyAndOrderFront(None);
+    let held = app.activity(Instant::now()).held;
+    let returned = native::return_focus(&app.window);
+    dialog.close();
+    app.window.set_focus();
+    ensure!(
+        held && !returned,
+        "其他視窗取得焦點時，面板不應倒數收合或交出焦點 held={held} returned={returned}"
     );
     Ok(())
 }

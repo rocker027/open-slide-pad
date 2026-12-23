@@ -86,6 +86,8 @@ impl App {
                 load: LoadWatch::requested(),
                 progress: 0.0,
                 history: (false, false),
+                painted: false,
+                size,
             },
         );
         self.sleeping.remove(&id);

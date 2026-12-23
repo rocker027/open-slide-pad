@@ -4,6 +4,8 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use sliderust::panel::Frame;
 use tao::{platform::macos::WindowExtMacOS, window::Window};
 
+const WINDOW_RADIUS: f64 = 12.0;
+
 pub fn mouse() -> (f64, f64) {
     let point = NSEvent::mouseLocation();
     (point.x, point.y)
@@ -61,6 +63,87 @@ pub fn safari_version() -> Option<String> {
 pub fn reduce_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
+pub fn round_corners(host: &Window) {
+    let Some(content) = window(host).contentView() else {
+        return;
+    };
+    content.setWantsLayer(true);
+    if let Some(layer) = content.layer() {
+        // SAFETY: CALayer 的 cornerRadius 是 CGFloat 屬性，在主執行緒設定。
+        let _: () = unsafe { objc2::msg_send![&layer, setCornerRadius: WINDOW_RADIUS] };
+        layer.setCornerCurve(objc2_foundation::ns_string!("continuous"));
+        layer.setMasksToBounds(true);
+    }
+}
+pub fn is_active() -> bool {
+    MainThreadMarker::new()
+        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())
+}
+pub fn has_other_key_window(host: &Window) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let application = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    application.modalWindow().is_some()
+        || application
+            .keyWindow()
+            .is_some_and(|key| !std::ptr::eq(&*key, window(host)))
+}
+pub fn has_focus(view: &wry::WebView) -> bool {
+    use wry::WebViewExtMacOS;
+    view.ns_window().firstResponder().is_some_and(|responder| {
+        responder
+            .downcast_ref::<objc2_app_kit::NSView>()
+            .is_some_and(|focused| focused.isDescendantOf(&view.webview()))
+    })
+}
+pub fn return_focus(host: &Window) -> bool {
+    use objc2::{msg_send, sel};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSWorkspace};
+    use objc2_foundation::NSObjectProtocol;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let current = NSApplication::sharedApplication(mtm);
+    if !current.isActive() || has_other_key_window(host) {
+        return false;
+    }
+    let Some(owner) = NSWorkspace::sharedWorkspace().menuBarOwningApplication() else {
+        return false;
+    };
+    if owner.processIdentifier() == std::process::id() as i32 {
+        return false;
+    }
+    if current.respondsToSelector(sel!(yieldActivationToApplication:)) {
+        // SAFETY: 已確認此系統版本實作該方法，參數為仍存活的 NSRunningApplication。
+        let _: () = unsafe { msg_send![&current, yieldActivationToApplication: &*owner] };
+    }
+    owner.activateWithOptions(NSApplicationActivationOptions::empty())
+}
+
+pub struct MotionWatch(objc2::rc::Retained<objc2::runtime::AnyObject>);
+
+impl MotionWatch {
+    pub fn start(proxy: tao::event_loop::EventLoopProxy<super::Event>) -> Option<Self> {
+        use objc2_app_kit::NSEventMask;
+        let motion = NSEventMask::MouseMoved
+            | NSEventMask::LeftMouseDragged
+            | NSEventMask::RightMouseDragged
+            | NSEventMask::OtherMouseDragged;
+        let notify = block2::RcBlock::new(move |_: std::ptr::NonNull<NSEvent>| {
+            let _ = proxy.send_event(super::Event::PointerMoved);
+        });
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(motion, &notify).map(Self)
+    }
+}
+
+impl Drop for MotionWatch {
+    fn drop(&mut self) {
+        // SAFETY: 監聽器由 addGlobalMonitorForEvents 取得，且只移除一次。
+        unsafe { NSEvent::removeMonitor(&self.0) };
+    }
+}
+
 pub fn opacity(host: &Window, opacity: f64) {
     window(host).setAlphaValue(opacity);
 }

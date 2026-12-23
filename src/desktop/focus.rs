@@ -12,9 +12,21 @@ pub(super) struct Pointer {
     pub schedule: EdgeSchedule,
     screens: Vec<Frame>,
     checked: Option<Instant>,
+    watch: Option<native::MotionWatch>,
+    grabbed: bool,
 }
 
 impl Pointer {
+    pub(super) fn wake(&mut self, now: Instant) {
+        self.watch = None;
+        self.schedule.wake(now);
+    }
+
+    fn grab(&mut self, pressed: bool, inside: bool) -> bool {
+        self.grabbed = pressed && (self.grabbed || inside);
+        self.grabbed
+    }
+
     fn at_edge(&mut self, now: Instant, mouse: (f64, f64), side: sliderust::model::Side) -> bool {
         if self
             .checked
@@ -38,8 +50,35 @@ impl App {
                 || self.pointer_resize.is_some()
                 || self.resize_origin.is_some(),
             visible: self.visible,
+            held: self.held(),
             hot_edge: self.focus.edge_enabled(self.settings.hot_edge, now),
         }
+    }
+
+    fn held(&self) -> bool {
+        self.settings.pinned
+            || self.focus.pin_once
+            || self.overlay
+            || (self.visible && native::has_other_key_window(&self.window))
+    }
+
+    pub(super) fn pointer_deadline(&self) -> Option<Instant> {
+        let hide = self.auto_hide.deadline().filter(|_| self.visible);
+        self.edge.deadline().into_iter().chain(hide).min()
+    }
+
+    fn watch_motion(&mut self, now: Instant) {
+        let rests = self
+            .pointer
+            .schedule
+            .rests(self.activity(now), now, self.pointer_deadline());
+        if !rests {
+            self.pointer.watch = None;
+        } else if self.pointer.watch.is_none() && self.standby.is_none() {
+            self.pointer.watch = native::MotionWatch::start(self.proxy.clone());
+        }
+        let watched = rests && (self.pointer.watch.is_some() || self.standby.is_some());
+        self.pointer.schedule.watch(watched);
     }
 
     pub(super) fn update_focus_menu(&self) {
@@ -56,12 +95,15 @@ impl App {
             self.update_focus_menu();
             self.render()?;
         }
+        if self.standby.as_mut().is_some_and(|probe| probe.moved(now)) {
+            self.pointer.wake(now);
+        }
         let activity = self.activity(now);
         if (!activity.visible && !activity.hot_edge)
             || self
                 .pointer
                 .schedule
-                .next_sample(activity, now, self.edge.deadline())
+                .next_sample(activity, now, self.pointer_deadline())
                 > now
         {
             return Ok(());
@@ -84,14 +126,13 @@ impl App {
             }
         }
         if self.visible && !self.smoke && self.animation.is_none() {
-            let held = self.settings.pinned || self.focus.pin_once || self.overlay;
-            if self
-                .auto_hide
-                .update(self.frame.contains(mouse), at_edge, held, now)
-            {
+            let inside = self.frame.contains(mouse);
+            let held = self.pointer.grab(native::left_mouse_down(), inside) || self.held();
+            if self.auto_hide.update(inside, at_edge, held, now) {
                 self.hide();
             }
         }
+        self.watch_motion(now);
         Ok(())
     }
 
@@ -137,4 +178,19 @@ pub(super) fn focus_labels(focus: &FocusMode, hot_edge: bool) -> [(&'static str,
             },
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drag_that_reached_the_panel_holds_it_until_the_button_is_released() {
+        let mut pointer = Pointer::default();
+        assert!(!pointer.grab(true, false));
+        assert!(pointer.grab(true, true));
+        assert!(pointer.grab(true, false));
+        assert!(!pointer.grab(false, false));
+        assert!(!pointer.grab(true, false));
+    }
 }

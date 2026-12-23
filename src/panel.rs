@@ -14,6 +14,7 @@ pub const HIDE_DELAY: Duration = Duration::from_millis(650);
 pub const ANIMATION_TICK: Duration = Duration::from_millis(8);
 /// 輪詢游標位置與導覽狀態的間隔。
 pub const POLL_TICK: Duration = Duration::from_millis(32);
+pub const HELD_TICK: Duration = Duration::from_millis(250);
 /// 滑出動畫的長度與起點位移。
 pub const SLIDE_DURATION: Duration = Duration::from_millis(130);
 pub const SLIDE_DISTANCE: f64 = 28.0;
@@ -22,6 +23,7 @@ pub const SLIDE_DISTANCE: f64 = 28.0;
 pub struct Animation {
     start: Instant,
     opening: bool,
+    drawn: f64,
     pub next_frame: Instant,
 }
 
@@ -30,7 +32,25 @@ impl Animation {
         Self {
             start,
             opening,
+            drawn: 0.0,
             next_frame: start,
+        }
+    }
+
+    pub fn redirect(previous: Option<&Self>, opening: bool, now: Instant) -> Self {
+        let drawn = previous.map_or(0.0, |animation| {
+            if animation.opening == opening {
+                animation.drawn
+            } else {
+                1.0 - animation.drawn
+            }
+        });
+        let elapsed = SLIDE_DURATION.mul_f64(drawn);
+        Self {
+            start: now.checked_sub(elapsed).unwrap_or(now),
+            opening,
+            drawn,
+            next_frame: now,
         }
     }
 
@@ -40,7 +60,8 @@ impl Animation {
         }
         self.next_frame = (now + ANIMATION_TICK).min(self.start + SLIDE_DURATION);
         let progress = now.duration_since(self.start).as_secs_f64() / SLIDE_DURATION.as_secs_f64();
-        Some((progress.min(1.), self.opening))
+        self.drawn = progress.min(1.);
+        Some((self.drawn, self.opening))
     }
 }
 
@@ -148,6 +169,7 @@ pub struct Activity {
     /// 動畫或拖曳調整大小進行中。
     pub animating: bool,
     pub visible: bool,
+    pub held: bool,
     pub hot_edge: bool,
 }
 
@@ -156,6 +178,8 @@ impl Activity {
     pub fn wake_interval(self) -> Option<Duration> {
         if self.animating {
             Some(ANIMATION_TICK)
+        } else if self.visible && self.held && !self.probing {
+            Some(HELD_TICK)
         } else if self.probing || self.visible || self.hot_edge {
             Some(POLL_TICK)
         } else {
@@ -191,6 +215,10 @@ impl AutoHide {
             entered: by_edge,
             outside_since: None,
         };
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.outside_since.map(|start| start + HIDE_DELAY)
     }
 
     /// 拖曳調整大小期間不倒數。
@@ -496,5 +524,35 @@ mod tests {
         assert!(!edge.update(false, now + Duration::from_secs(3)));
         assert!(!edge.update(true, now + Duration::from_secs(4)));
         assert!(edge.update(true, now + Duration::from_millis(4200)));
+    }
+
+    #[test]
+    fn redirected_animation_continues_from_the_drawn_frame_in_both_directions() {
+        let start = Instant::now();
+        let mut opening = Animation::redirect(None, true, start);
+        assert_eq!(opening.frame(start), Some((0.0, true)));
+        let turn = start + SLIDE_DURATION.mul_f64(0.4);
+        let (shown, _) = opening.frame(turn).unwrap();
+        let mut closing = Animation::redirect(Some(&opening), false, turn);
+        let (hidden, direction) = closing.frame(turn).unwrap();
+        assert!(!direction && (1.0 - hidden - shown).abs() < 0.001);
+        let end = turn + SLIDE_DURATION.mul_f64(shown);
+        assert!(closing.frame(end + Duration::from_millis(1)).unwrap().0 >= 1.0);
+        let repeated = Animation::redirect(Some(&opening), true, turn)
+            .frame(turn)
+            .unwrap();
+        assert!((repeated.0 - shown).abs() < 0.001 && repeated.1);
+    }
+
+    #[test]
+    fn hide_deadline_exists_only_while_the_countdown_runs() {
+        let start = Instant::now();
+        let mut hide = AutoHide::default();
+        hide.opened(OpenedBy::Edge);
+        assert_eq!(hide.deadline(), None);
+        hide.update(false, false, false, start);
+        assert_eq!(hide.deadline(), Some(start + HIDE_DELAY));
+        hide.update(true, false, false, after(start, 100));
+        assert_eq!(hide.deadline(), None);
     }
 }

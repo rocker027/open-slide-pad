@@ -60,13 +60,15 @@
   <div class="help-shortcut"><span data-i18n="顯示／收合側欄">Show / hide sidebar</span><kbd id="home-shortcut">⌘ ⇧ Space</kbd></div>
   <p id="home-open-help"></p>
   <p id="home-hide-help"></p>
+  <p data-i18n="拖曳側欄的網站可以調整順序，也可以按 ⌥↑ 或 ⌥↓。">Drag sites in the rail to reorder them, or press ⌥↑ or ⌥↓.</p>
   <button class="pill" id="home-pin" type="button"></button>
   <p class="version">Open Slide Pad <span id="app-version"></span></p>
 </details>
 </section>
-<section class="load-error" id="load-error" aria-live="polite" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 15v11M24 32v1"/></svg><h2 id="load-error-title"></h2><p id="load-error-detail"></p><p class="address-hint" id="load-error-address"></p><div class="load-actions"><button class="pill" id="load-dismiss" data-action="dismiss_failure" hidden><span data-i18n="回到原本的頁面">Back to the previous page</span></button><button class="primary" id="load-retry" data-action="reload"><span data-i18n="重試">Try again</span></button><button class="pill" id="load-edit" data-action="focus_address"><span data-i18n="修改網址">Edit address</span></button><button class="pill" id="load-home" data-action="home"><span data-i18n="回首頁">Go home</span></button></div></section>
+<section class="page-pending" id="page-pending" hidden><span id="pending-mark" class="site-monogram" aria-hidden="true"></span><h2 id="pending-title"></h2><p id="pending-domain"></p><p id="pending-status" role="status"></p><button class="pill" id="pending-reload" data-action="reload" hidden><span data-i18n="重新載入">Reload</span></button></section>
+<section class="load-error" id="load-error" aria-live="polite" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 15v11M24 32v1"/></svg><h2 id="load-error-title"></h2><p id="load-error-detail"></p><p class="address-hint" id="load-error-address"></p><div class="load-actions"><button class="primary" id="load-retry" data-action="reload"><span data-i18n="重試">Try again</span></button><button class="pill" id="load-edit" data-action="focus_address"><span data-i18n="修改網址">Edit address</span></button><button class="pill" id="load-home" data-action="home"><span data-i18n="回首頁">Go home</span></button><button class="pill" id="load-dismiss" data-action="dismiss_failure" hidden><span data-i18n="回到原本的頁面">Back to the previous page</span></button></div></section>
 </main>
-<footer class="status" id="status"><span class="status-text" id="status-text"><i class="dot"></i><span data-i18n="首頁">Home</span></span><button id="keep-tab" class="undo-button" type="button" hidden data-i18n="保留連結">Save link</button><button id="undo-remove" class="undo-button" data-action="undo_remove" hidden><span data-i18n="復原移除">Undo removal</span></button><span id="status-shortcut">⌘ ⇧ Space</span></footer>
+<footer class="status" id="status"><span class="status-text" id="rail-hint" aria-hidden="true" hidden></span><span class="status-text" id="status-text"><i class="dot"></i><span data-i18n="首頁">Home</span></span><button id="keep-tab" class="undo-button" type="button" hidden data-i18n="保留連結">Save link</button><button id="undo-remove" class="undo-button" data-action="undo_remove" hidden><span data-i18n="復原移除">Undo removal</span></button><span id="status-shortcut">⌘ ⇧ Space</span></footer>
 <section class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-title" tabindex="-1" hidden></section><div class="toast" id="toast" role="alert" hidden><span id="toast-text"></span><button class="icon" id="toast-close" type="button" aria-label="Dismiss" data-i18n-aria-label="關閉提示"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
 <button id="resize-grip" class="resize-grip" title="Drag to resize width and height" data-i18n-title="拖曳調整寬度與高度" aria-label="Resize window" data-i18n-aria-label="拖曳調整視窗大小"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 15 15 5M10 15l5-5"/></svg></button>
 <script>
@@ -75,6 +77,8 @@
 // SLIDERUST_SETTINGS
 // SLIDERUST_SWITCHER
 // SLIDERUST_LOOKUP
+// SLIDERUST_RAIL
+// SLIDERUST_PAGE
 // SLIDERUST_SCRIPT
 </script>
 </body>

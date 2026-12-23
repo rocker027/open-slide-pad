@@ -9,6 +9,7 @@ mod menus;
 mod native;
 mod pad;
 mod probes;
+mod recovery_smoke;
 mod resize;
 mod services;
 mod shortcuts;
@@ -50,6 +51,8 @@ use tao::{
 use tray_icon::{TrayIcon, menu::Menu};
 use wry::{WebView, WebViewExtMacOS};
 
+const NAVIGATION_TICK: Duration = Duration::from_millis(250);
+
 #[derive(Debug)]
 pub enum Event {
     Command(Command),
@@ -63,6 +66,7 @@ pub enum Event {
     Popup(browser::Source, String),
     ImportLoaded(u32, Result<Vec<Bookmark>>),
     Selection(Option<String>),
+    PointerMoved,
     SmokeResult(&'static str, bool),
 }
 
@@ -93,6 +97,7 @@ struct App {
     smoke: bool,
     chrome_ready: bool,
     page_loaded: bool,
+    page_focus: bool,
     probe: Option<probes::Probe>,
     standby: Option<standby::Probe>,
     navigation_checked: Instant,
@@ -148,6 +153,7 @@ pub fn run() -> Result<()> {
             .collect::<Vec<_>>();
         probe.prepare(&screens)?;
         settings.hot_edge = probe.enabled();
+        settings.pinned = probe.pinned();
     }
     if let Some(probe) = &probe {
         settings = Settings::default().add(probe.address())?;
@@ -239,8 +245,10 @@ impl App {
             .with_resizable(true)
             .with_visible(false)
             .with_always_on_top(true)
+            .with_transparent(true)
             .with_visible_on_all_workspaces(true)
             .build(target)?;
+        native::round_corners(&window);
         let chrome = chrome::build(&window, proxy.clone(), smoke || standby.is_some())?;
         let (tray, menu, menu_labels) = menus::build(proxy.clone(), settings.language)?;
         let registry = shortcuts::NativeShortcuts(std::rc::Rc::new(GlobalHotKeyManager::new()?));
@@ -298,6 +306,7 @@ impl App {
             smoke,
             chrome_ready: false,
             page_loaded: false,
+            page_focus: false,
             probe: None,
             standby,
             navigation_checked: Instant::now(),
@@ -323,6 +332,9 @@ impl App {
             app.show(OpenedBy::Request)?;
         } else {
             eprintln!("STANDBY_START displays={}", native::screens().len());
+            if app.standby.as_ref().is_some_and(standby::Probe::pinned) {
+                app.show(OpenedBy::Request)?;
+            }
         }
         Ok(app)
     }
@@ -333,9 +345,15 @@ impl App {
         let activity_wake =
             self.pointer
                 .schedule
-                .next(self.activity(now), now, self.edge.deadline());
+                .next(self.activity(now), now, self.pointer_deadline());
         activity_wake
             .into_iter()
+            .chain(self.navigation_deadline())
+            .chain(
+                self.standby
+                    .as_ref()
+                    .and_then(|probe| probe.next_motion(now)),
+            )
             .chain(self.animation.as_ref().map(|a| a.next_frame))
             .chain(self.sleep_wake(now))
             .chain(self.focus.paused_until)
@@ -343,6 +361,11 @@ impl App {
             .chain(self.standby.as_ref().map(|probe| probe.end))
             .min()
             .map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+    }
+
+    fn navigation_deadline(&self) -> Option<Instant> {
+        let resizing = self.pointer_resize.is_some() || self.resize_origin.is_some();
+        (self.visible && !resizing).then(|| self.navigation_checked + NAVIGATION_TICK)
     }
 
     fn show(&mut self, by: OpenedBy) -> Result<()> {
@@ -357,18 +380,31 @@ impl App {
             .or(screens.first())
             .context("找不到螢幕")?;
         self.screen = *work;
+        let previous = self.frame;
         self.reposition()?;
+        if self.frame != previous {
+            self.animation = None;
+        }
         self.visible = true;
         self.auto_hide.opened(by);
-        self.animation = Some(Animation::new(true, Instant::now()));
-        native::opacity(&self.window, 0.0);
+        if self.animation.is_none() {
+            native::opacity(&self.window, 0.0);
+        }
         self.window.set_visible(true);
         // 碰到邊緣只顯示、不啟用 App：使用者可能正在別的 App 打字，點進面板才取得鍵盤焦點。
         if by == OpenedBy::Request {
             self.window.set_focus();
         }
-        self.sync_views()?;
-        self.render()
+        let prepared = self.sync_views().and_then(|()| self.render());
+        self.animate(true);
+        prepared
+    }
+    fn animate(&mut self, opening: bool) {
+        self.animation = Some(Animation::redirect(
+            self.animation.as_ref(),
+            opening,
+            Instant::now(),
+        ));
     }
     fn hide(&mut self) {
         if self.resize_origin.is_some() || native::is_live_resize(&self.window) {
@@ -380,20 +416,25 @@ impl App {
         self.update_focus_menu();
         self.imports.clear();
         self.update_sleep_timers(Instant::now());
-        self.animation = Some(Animation::new(false, Instant::now()));
+        self.animate(false);
+        native::return_focus(&self.window);
         self.overlay = false;
         self.edge.reset_until_leave();
         let _ = self.chrome.evaluate_script("window.closeOverlay()");
     }
     fn reposition(&mut self) -> Result<()> {
         self.resize_limits();
-        self.frame = self.screen.panel(
+        let target = self.screen.panel(
             self.settings.panel_width(self.width_site()),
             self.settings.height,
             self.settings.top_offset,
             self.settings.side,
         );
-        native::set_frame(&self.window, self.frame);
+        let sliding = self.animation.is_some() && self.frame == target;
+        self.frame = target;
+        if !sliding {
+            native::set_frame(&self.window, target);
+        }
         self.layout()
     }
     // 新建頁面與調整尺寸時都以實際內容區為準，避免螢幕縮放與取整造成邊界偏差。
@@ -402,17 +443,43 @@ impl App {
             .inner_size()
             .to_logical(self.window.scale_factor())
     }
-    fn layout(&self) -> Result<()> {
+    fn layout(&mut self) -> Result<()> {
         let size = self.content_size();
         self.chrome.set_bounds(wry::Rect {
             position: wry::dpi::LogicalPosition::new(0.0, 0.0).into(),
             size: wry::dpi::LogicalSize::new(size.width, size.height).into(),
         })?;
-        for pad in self.pads.values() {
-            pad.view
-                .set_bounds(browser::bounds(size.width, size.height))?;
+        if let Some(pad) = self.current_id().and_then(|id| self.pads.get_mut(&id)) {
+            pad.fit(size)?;
         }
         Ok(())
+    }
+    fn focus_selected_page(&mut self) -> Result<bool> {
+        if !std::mem::take(&mut self.page_focus) || self.home || self.overlay {
+            return Ok(false);
+        }
+        if let Some(pad) = self.current_id().and_then(|id| self.pads.get(&id))
+            && pad.load.failure().is_none()
+        {
+            pad.view.focus()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn reclaim_focus(&self) -> Result<()> {
+        if let Some(pad) = self.current_id().and_then(|id| self.pads.get(&id))
+            && !pad.presentable()
+            && !pad.load.is_loading()
+            && native::has_focus(&pad.view)
+        {
+            self.chrome.focus()?;
+        }
+        Ok(())
+    }
+    fn shown_id(&self) -> Option<u64> {
+        self.current_id()
+            .filter(|_| !self.home && !self.overlay)
+            .filter(|id| self.pads.get(id).is_some_and(BrowserPad::presentable))
     }
     fn commit(&mut self, settings: Settings) -> Result<()> {
         self.session.check_ids(&settings)?;
@@ -440,7 +507,10 @@ impl App {
         }
     }
     fn toast(&self, message: &str) {
-        chrome::toast(&self.chrome, &self.settings.language.text(message));
+        chrome::toast(&self.chrome, &self.settings.language.text(message), false);
+    }
+    fn notice(&self, message: &str) {
+        chrome::toast(&self.chrome, &self.settings.language.text(message), true);
     }
     fn sync_views(&mut self) -> Result<()> {
         self.icons.sync(&self.settings.pads, &self.temporary_info());
@@ -454,16 +524,26 @@ impl App {
             self.wake_pad(id)?;
         }
         self.update_sleep_timers(Instant::now());
-        for (id, pad) in &self.pads {
-            // 失敗畫面畫在控制面板上；原生網頁視圖永遠蓋在 HTML 上面，所以要先藏起來。
-            let shown = !self.home
-                && !self.overlay
-                && self.current_id() == Some(*id)
-                && pad.load.failure().is_none();
-            pad.view.set_visible(shown)?;
+        let lost_focus = self.show_selected_page()?;
+        if !self.focus_selected_page()? && lost_focus {
+            self.chrome.focus()?;
         }
-        // 尺寸由 reposition／window_resized 負責，新頁面也已由 browser::build 設定 bounds。
-        Ok(())
+        self.reclaim_focus()
+    }
+    fn show_selected_page(&mut self) -> Result<bool> {
+        let (current, shown, size) = (self.current_id(), self.shown_id(), self.content_size());
+        let mut lost_focus = false;
+        for (id, pad) in &mut self.pads {
+            let visible = shown == Some(*id);
+            // 失敗畫面畫在控制面板上；原生網頁視圖永遠蓋在 HTML 上面，所以要先藏起來。
+            if visible {
+                pad.fit(size)?;
+            }
+            let awaits_first_paint = current == Some(*id) && pad.view.webview().isHidden();
+            lost_focus |= !visible && !awaits_first_paint && native::has_focus(&pad.view);
+            pad.view.set_visible(visible)?;
+        }
+        Ok(lost_focus)
     }
     fn render(&self) -> Result<()> {
         let active = self.current_id().and_then(|id| self.pads.get(&id));
@@ -490,15 +570,14 @@ impl App {
             "title": active.map(|pad| &pad.title),
             "address": active.map(|pad| failure.and(pad.pending.as_ref()).unwrap_or(&pad.address)),
             "loading": active.is_some_and(|pad| pad.load.is_loading()),
+            "painted": active.is_none_or(|pad| pad.painted),
             "progress": active.map_or(0.0, |pad| pad.progress),
-            // 載入失敗時 WebKit 會改為顯示 about:blank，原頁面留在歷史裡；找得到才有路可回。
-            "dismissible": failure == Some(LoadFailure::Unreachable)
-                && active.is_some_and(|pad| browser::has_previous_page(&pad.view)),
+            "dismissible": active.is_some_and(BrowserPad::can_dismiss),
             "failure": failure.map(|failure| match failure {
                 LoadFailure::Unreachable => "unreachable",
                 LoadFailure::Crashed => "crashed",
             }),
-            "back": active.is_some_and(|pad| unsafe { pad.view.webview().canGoBack() }),
+            "back": active.is_some_and(|pad| pad.keeps_page() || unsafe { pad.view.webview().canGoBack() }),
             "forward": active.is_some_and(|pad| unsafe { pad.view.webview().canGoForward() }),
         });
         let mut script = format!("window.render({payload})");
@@ -536,14 +615,22 @@ impl App {
                 pad.title = title;
                 // 背景頁面的標題保留到切換時才顯示，不重送整份面板狀態。
                 let active = self.current_id().and_then(|id| self.pads.get(&id));
-                if self.home || active.is_none_or(|pad| pad.navigation.source() != source) {
+                if self.home
+                    || !self.visible
+                    || active.is_none_or(|pad| pad.navigation.source() != source)
+                {
                     return Ok(());
                 }
             }
             Event::Load(source, finished, address) => {
                 let mut loaded = false;
                 if let Some(pad) = self.live_view_mut(source) {
+                    let first_paint = pad.paint(&address);
                     if !pad.accepts_load(&address, finished) {
+                        if first_paint {
+                            self.sync_views()?;
+                            self.render()?;
+                        }
                         return Ok(());
                     }
                     // 首次載入失敗時 WebKit 會改為 commit about:blank 並回報完成；
@@ -593,6 +680,10 @@ impl App {
                 }
             }
             Event::Selection(text) => self.receive_selection(text)?,
+            Event::PointerMoved => {
+                self.pointer.wake(Instant::now());
+                return Ok(());
+            }
             Event::ImportLoaded(batch, result) => return self.import_loaded(batch, result),
             Event::SmokeResult(name, passed) => {
                 if let Some(probe) = &mut self.probe {
@@ -625,8 +716,7 @@ impl App {
         {
             self.flush_selection();
         }
-        if self.visible && now.duration_since(self.navigation_checked) >= Duration::from_millis(250)
-        {
+        if self.visible && now.duration_since(self.navigation_checked) >= NAVIGATION_TICK {
             self.navigation_checked = now;
             if let Some(pad) = self.current_id().and_then(|id| self.pads.get_mut(&id)) {
                 let update = pad.refresh_navigation();
@@ -634,6 +724,7 @@ impl App {
                     self.sync_views()?;
                 }
                 if update != NavigationUpdate::None {
+                    self.reclaim_focus()?;
                     self.render()?;
                 }
             }

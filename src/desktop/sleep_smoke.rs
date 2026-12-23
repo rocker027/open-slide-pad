@@ -37,6 +37,7 @@ impl Fixture {
             let mut held_once = false;
             while !stop.load(Ordering::Relaxed) {
                 if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                     let mut request = [0; 2048];
                     let _ = stream.read(&mut request);

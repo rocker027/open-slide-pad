@@ -1,12 +1,14 @@
 //! 邊緣只在游標停止且面板收起後降低輪詢頻率，移動與停留使用原頻率。
 use crate::{
     model::Side,
-    panel::{Activity, Frame, POLL_TICK},
+    panel::{Activity, Frame, HELD_TICK, POLL_TICK},
 };
 use std::time::{Duration, Instant};
 
 const STILL_AFTER: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_millis(96);
+const WATCHED_TICK: Duration = Duration::from_secs(1);
+const MAX_MISSED_MOTIONS: u8 = 3;
 
 pub fn outer_edge(screens: &[Frame], point: (f64, f64), side: Side) -> bool {
     screens.iter().any(|screen| {
@@ -28,11 +30,38 @@ pub struct EdgeSchedule {
     last: Option<(f64, f64)>,
     moved: Option<Instant>,
     sampled: Option<Instant>,
+    watched: bool,
+    missed: u8,
 }
 
 impl EdgeSchedule {
+    pub fn rests(&self, activity: Activity, now: Instant, deadline: Option<Instant>) -> bool {
+        self.still(now)
+            && self.missed < MAX_MISSED_MOTIONS
+            && deadline.is_none()
+            && activity.hot_edge
+            && !activity.visible
+    }
+
+    pub fn watch(&mut self, watched: bool) {
+        self.watched = watched;
+    }
+
+    pub fn wake(&mut self, now: Instant) {
+        self.watched = false;
+        self.missed = 0;
+        self.moved = Some(now);
+        self.sampled = None;
+    }
+
+    fn still(&self, now: Instant) -> bool {
+        self.moved
+            .is_some_and(|moved| now.duration_since(moved) >= STILL_AFTER)
+    }
+
     pub fn sample(&mut self, mouse: (f64, f64), now: Instant) {
         if self.last != Some(mouse) {
+            self.missed = self.missed.saturating_add(self.watched.into());
             self.last = Some(mouse);
             self.moved = Some(now);
         }
@@ -43,27 +72,33 @@ impl EdgeSchedule {
         &self,
         activity: Activity,
         now: Instant,
-        dwell: Option<Instant>,
+        deadline: Option<Instant>,
     ) -> Option<Instant> {
         let interval = activity.wake_interval()?;
         if activity.animating || activity.probing {
             return Some(now + interval);
         }
-        Some(self.next_sample(activity, now, dwell))
+        Some(self.next_sample(activity, now, deadline))
     }
 
     /// AppKit 的重繪與視窗移動也會推進事件迴圈。取樣與動畫有各自的期限。
-    pub fn next_sample(&self, activity: Activity, now: Instant, dwell: Option<Instant>) -> Instant {
-        let still = self
-            .moved
-            .is_some_and(|moved| now.duration_since(moved) >= STILL_AFTER);
-        let interval = if still && dwell.is_none() && !activity.visible {
-            IDLE_TICK
-        } else {
+    pub fn next_sample(
+        &self,
+        activity: Activity,
+        now: Instant,
+        deadline: Option<Instant>,
+    ) -> Instant {
+        let interval = if activity.visible && activity.held {
+            HELD_TICK
+        } else if deadline.is_some() || !self.still(now) {
             POLL_TICK
+        } else if self.watched && !activity.visible {
+            WATCHED_TICK
+        } else {
+            IDLE_TICK
         };
         let next = self.sampled.map_or(now, |sampled| sampled + interval);
-        dwell.map_or(next, |deadline| deadline.min(next))
+        deadline.map_or(next, |deadline| deadline.min(next))
     }
 }
 

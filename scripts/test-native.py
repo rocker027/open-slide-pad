@@ -13,6 +13,8 @@ CHECKS = {
         "sleep_policy", "pause", "switch_menu", "switch_global", "preview_no_wake",
         "previous", "temporary", "keep_view", "undo_preferences", "focus_modes",
         "service_pasteboard", "preview_cancel", "import_batches", "site_icons", "icon_fallback",
+        "pending_page", "page_focus", "lazy_layout", "first_stop_reload", "corrected_stop_reload", "keep_page",
+        "generated_reload", "failed_page_focus", "dialog_keeps_focus",
     ),
     "--sleep-smoke-test": (
         "SLEEP SMOKE ", "background_sleep", "native_webview_released",
@@ -21,7 +23,7 @@ CHECKS = {
     ),
     "--smoke-test": (
         "SMOKE ", "target_blank_new_pad", "window_open_new_pad", "undo_close_pad",
-        "chrome_ready", "remote_page_loaded", "native_menu_address", "language_ipc",
+        "chrome_ready", "remote_page_loaded", "native_menu_address", "focus_returned", "language_ipc",
         "select_policy", "load_failure_screen", "load_retry", "load_dismiss", "bookmark_import",
     ),
 }

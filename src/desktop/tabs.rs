@@ -66,6 +66,7 @@ impl App {
         self.lookups.clear();
         self.home = false;
         self.overlay = false;
+        self.page_focus = true;
         self.chrome.evaluate_script("window.closeOverlay()")?;
         Ok(())
     }
@@ -183,7 +184,12 @@ impl App {
     }
 
     fn visit(&mut self, id: u64, address: String) -> Result<()> {
-        self.pads.get_mut(&id).context("網站不存在")?.visit(address)
+        self.pads
+            .get_mut(&id)
+            .context("網站不存在")?
+            .visit(address)?;
+        self.page_focus = true;
+        Ok(())
     }
 
     pub(super) fn current_url(&self, id: u64) -> Result<String> {
@@ -247,7 +253,7 @@ impl App {
             TabAction::SetStart => self.set_start(id, address)?,
             TabAction::Copy => {
                 native::copy_link(&address)?;
-                self.toast("已複製連結");
+                self.notice("已複製連結");
             }
             TabAction::External => open_external(&address)?,
             TabAction::Start | TabAction::Edit | TabAction::PauseSleep => unreachable!(),
@@ -266,7 +272,7 @@ impl App {
         if let Some(pad) = self.sleeping.remove(&id) {
             self.sleeping.insert(saved_id, pad);
         }
-        self.toast("已加入常用網站");
+        self.notice("已加入常用網站");
         Ok(())
     }
 
@@ -287,7 +293,7 @@ impl App {
             self.icons.sync(&self.settings.pads, &self.temporary_info());
             self.request_icon(source);
         }
-        self.toast("已更新起始網址");
+        self.notice("已更新起始網址");
         Ok(())
     }
 

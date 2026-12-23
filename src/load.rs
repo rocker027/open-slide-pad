@@ -64,6 +64,13 @@ impl LoadWatch {
         }
     }
 
+    /// 連不上時原頁面仍在，使用者選擇回到它。
+    pub fn dismissed(&mut self) {
+        if self.failure() == Some(LoadFailure::Unreachable) {
+            self.enter(Phase::Idle);
+        }
+    }
+
     pub fn crashed(&mut self) {
         self.enter(Phase::Failed(LoadFailure::Crashed));
     }
@@ -201,6 +208,19 @@ mod tests {
         assert!(!failed.observe(false) && failed.observe(false));
         failed.stopped();
         assert_eq!(failed.failure(), Some(LoadFailure::Unreachable));
+    }
+
+    #[test]
+    fn only_an_unreachable_page_can_be_dismissed() {
+        let mut load = LoadWatch::requested();
+        load.dismissed();
+        assert!(load.is_loading());
+        assert!(!load.observe(false) && load.observe(false));
+        load.dismissed();
+        assert!(!load.is_loading() && load.failure().is_none());
+        load.crashed();
+        load.dismissed();
+        assert_eq!(load.failure(), Some(LoadFailure::Crashed));
     }
 
     #[test]
